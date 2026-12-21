@@ -18,6 +18,8 @@ pip install nulz-telemetry
 ## Development
 
 ```bash
-uv run --with pytest pytest
-uv build
+uv sync --frozen
+make check
+make test
+make build
 ```

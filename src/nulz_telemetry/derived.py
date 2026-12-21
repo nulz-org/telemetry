@@ -2,11 +2,84 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from nulz_telemetry.channels import ChannelDef, ChannelLookup
 from nulz_telemetry.formula_ast import CompiledFormula, FormulaError, detect_cycle
 from nulz_telemetry.formula_eval import StatefulEvalContext, compile_formula, evaluate_compiled
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+
+class _KeyedChannel(Protocol):
+    @property
+    def key(self) -> str: ...
+
+
+class _ResolvedCatalog(Protocol):
+    def resolve_key(self, token: str, *, prefer_exact: bool = False) -> str | None: ...
+
+
+@runtime_checkable
+class _CatalogWithExtra(Protocol):
+    def with_extra(self, extra: Iterable[Any]) -> _ResolvedCatalog: ...
+
+
+@runtime_checkable
+class _CatalogWithVirtuals(Protocol):
+    def with_virtuals(self, _virtuals: Iterable[Any], /) -> _ResolvedCatalog: ...
+
+
+def _build_full_catalog(
+    base_catalog: ChannelLookup | Sequence[ChannelDef] | _CatalogWithExtra | _CatalogWithVirtuals,
+    derived_items: list[Any],
+) -> _ResolvedCatalog:
+    if isinstance(base_catalog, _CatalogWithExtra):
+        return base_catalog.with_extra(derived_items)
+    if isinstance(base_catalog, _CatalogWithVirtuals):
+        return base_catalog.with_virtuals(derived_items)
+    return ChannelLookup((*base_catalog, *derived_items))
+
+
+def _build_topo_order(
+    keys: Iterable[str],
+    compiled: Mapping[str, CompiledFormula],
+) -> tuple[str, ...]:
+    order: list[str] = []
+    visited: set[str] = set()
+
+    def _visit(k: str) -> None:
+        if k in visited or k not in compiled:
+            return
+        visited.add(k)
+        for dep in compiled[k].dependencies:
+            if dep in compiled:
+                _visit(dep)
+        order.append(k)
+
+    for key in keys:
+        _visit(key)
+    return tuple(order)
+
+
+def _build_dependents(
+    topo_order: tuple[str, ...],
+    compiled: Mapping[str, CompiledFormula],
+) -> dict[str, set[str]]:
+    dependents: dict[str, set[str]] = {}
+    for key in topo_order:
+        seen: set[str] = set()
+        stack = list(compiled[key].dependencies)
+        while stack:
+            dep = stack.pop()
+            if dep in seen:
+                continue
+            seen.add(dep)
+            dependents.setdefault(dep, set()).add(key)
+            if dep in compiled:
+                stack.extend(compiled[dep].dependencies)
+    return dependents
 
 
 class DerivedEngine:
@@ -19,31 +92,33 @@ class DerivedEngine:
 
     def __init__(
         self,
-        base_catalog: ChannelLookup | Sequence[ChannelDef] | Any,
-        definitions: Sequence[tuple[Any, str]] = (),
+        base_catalog: (
+            ChannelLookup | Sequence[ChannelDef] | _CatalogWithExtra | _CatalogWithVirtuals
+        ),
+        definitions: Sequence[tuple[_KeyedChannel, str]] = (),
     ) -> None:
         self._state = StatefulEvalContext()
         self._compiled: dict[str, CompiledFormula] = {}
         self._errors: dict[str, str] = {}
-        self._topo_order: tuple[str, ...] = ()
-        self._dependents: dict[str, set[str]] = {}
 
-        derived_items: list[Any] = []
+        derived_items: list[_KeyedChannel] = []
         formulas: dict[str, str] = {}
         for item, formula in definitions:
-            key = item.key
-            if key in formulas:
+            if item.key in formulas:
                 continue
-            formulas[key] = formula
+            formulas[item.key] = formula
             derived_items.append(item)
 
-        if hasattr(base_catalog, "with_extra"):
-            full_catalog = base_catalog.with_extra(derived_items)
-        elif hasattr(base_catalog, "with_virtuals"):
-            full_catalog = base_catalog.with_virtuals(derived_items)
-        else:
-            full_catalog = ChannelLookup((*base_catalog, *derived_items))
+        full_catalog = _build_full_catalog(base_catalog, derived_items)
+        self._compile_definitions(formulas, full_catalog)
+        self._topo_order = _build_topo_order(formulas, self._compiled)
+        self._dependents = _build_dependents(self._topo_order, self._compiled)
 
+    def _compile_definitions(
+        self,
+        formulas: Mapping[str, str],
+        full_catalog: _ResolvedCatalog,
+    ) -> None:
         raw_compiled: dict[str, CompiledFormula] = {}
         dep_graph: dict[str, tuple[str, ...]] = {}
         for key, formula in formulas.items():
@@ -62,34 +137,6 @@ class DerivedEngine:
                 self._errors[key] = "Circular reference: " + " -> ".join(cyc) + "."
             else:
                 self._compiled[key] = comp
-
-        order: list[str] = []
-        visited: set[str] = set()
-
-        def _visit(k: str) -> None:
-            if k in visited or k not in self._compiled:
-                return
-            visited.add(k)
-            for dep in self._compiled[k].dependencies:
-                if dep in self._compiled:
-                    _visit(dep)
-            order.append(k)
-
-        for key in formulas:
-            _visit(key)
-        self._topo_order = tuple(order)
-
-        for key in self._topo_order:
-            seen: set[str] = set()
-            stack = list(self._compiled[key].dependencies)
-            while stack:
-                dep = stack.pop()
-                if dep in seen:
-                    continue
-                seen.add(dep)
-                self._dependents.setdefault(dep, set()).add(key)
-                if dep in self._compiled:
-                    stack.extend(self._compiled[dep].dependencies)
 
     @property
     def errors(self) -> Mapping[str, str]:
@@ -116,7 +163,7 @@ class DerivedEngine:
             active: set[str] = set()
             for ck in changed_keys:
                 deps = self._dependents.get(ck)
-                if deps:
+                if deps is not None:
                     active.update(deps)
             if not active:
                 return {}
@@ -125,7 +172,7 @@ class DerivedEngine:
 
         evaluated: dict[str, float | None] = {}
 
-        def _reader(k: str) -> Any:
+        def _reader(k: str) -> object:
             if k in evaluated:
                 return evaluated[k]
             return values.get(k)

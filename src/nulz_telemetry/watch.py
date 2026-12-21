@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from nulz_telemetry.catalog import DynamicSignalCatalog, DynamicSignalDef
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from nulz_telemetry.catalog import DynamicSignalCatalog, DynamicSignalDef
 
 
 @dataclass(frozen=True)
@@ -68,15 +71,41 @@ class DynamicWatchStatus:
     last_error: str = ""
 
 
-def pack_dynamic_groups(
-    signals: Sequence[DynamicSignalDef],
+def _validate_signal_for_provider(
+    sig: DynamicSignalDef,
     capabilities: DynamicWatchCapabilities,
-    *,
-    divider: int = 1,
-    generation: int = 1,
-) -> DynamicWatchPlan:
-    """Deterministically pack ``signals`` into watch groups under ``capabilities``."""
-    items = tuple(signals)
+) -> None:
+    binding = sig.binding
+    if binding.kind not in capabilities.supported_binding_kinds:
+        raise ValueError(
+            f"{sig.key}: binding kind {binding.kind!r} unsupported by provider "
+            f"(allowed: {sorted(capabilities.supported_binding_kinds)})"
+        )
+    if capabilities.allowed_widths and binding.width not in capabilities.allowed_widths:
+        raise ValueError(
+            f"{sig.key}: width {binding.width} not in allowed widths {capabilities.allowed_widths}"
+        )
+    if binding.kind != "ram":
+        return
+    if capabilities.address_alignment_required and binding.address % binding.width != 0:
+        raise ValueError(
+            f"{sig.key}: address 0x{binding.address:08X} is not aligned to {binding.width}"
+        )
+    if capabilities.address_range is not None:
+        lo, hi = capabilities.address_range
+        end_addr = binding.address + binding.width - 1
+        if not (lo <= binding.address and end_addr <= hi):
+            raise ValueError(
+                f"{sig.key}: address range 0x{binding.address:08X}..0x{end_addr:08X} "
+                f"outside 0x{lo:08X}..0x{hi:08X}"
+            )
+
+
+def _validate_pack_inputs(
+    items: tuple[DynamicSignalDef, ...],
+    capabilities: DynamicWatchCapabilities,
+    divider: int,
+) -> None:
     if not items:
         raise ValueError("at least one dynamic signal is required")
     if divider <= 0:
@@ -89,59 +118,53 @@ def pack_dynamic_groups(
         raise ValueError(
             f"selected {len(items)} signals exceeds max_signals={capabilities.max_signals}"
         )
-
     seen: set[str] = set()
     for sig in items:
         if sig.key in seen:
             raise ValueError(f"duplicate dynamic signal {sig.key!r}")
         seen.add(sig.key)
-        b = sig.binding
-        if b.kind not in capabilities.supported_binding_kinds:
-            raise ValueError(
-                f"{sig.key}: binding kind {b.kind!r} unsupported by provider "
-                f"(allowed: {sorted(capabilities.supported_binding_kinds)})"
-            )
-        if capabilities.allowed_widths and b.width not in capabilities.allowed_widths:
-            raise ValueError(
-                f"{sig.key}: width {b.width} not in allowed widths {capabilities.allowed_widths}"
-            )
-        if b.kind == "ram":
-            if capabilities.address_alignment_required and b.address % b.width != 0:
-                raise ValueError(
-                    f"{sig.key}: address 0x{b.address:08X} is not aligned to {b.width}"
-                )
-            if capabilities.address_range is not None:
-                lo, hi = capabilities.address_range
-                end_addr = b.address + b.width - 1
-                if not (lo <= b.address and end_addr <= hi):
-                    raise ValueError(
-                        f"{sig.key}: address range 0x{b.address:08X}..0x{end_addr:08X} "
-                        f"outside 0x{lo:08X}..0x{hi:08X}"
-                    )
+        _validate_signal_for_provider(sig, capabilities)
+
+
+def _place_signal_in_groups(
+    sig: DynamicSignalDef,
+    groups: list[list[DynamicSignalDef]],
+    used: list[int],
+    capabilities: DynamicWatchCapabilities,
+) -> None:
+    for idx, grp in enumerate(groups):
+        slot_ok = (
+            capabilities.max_slots_per_group is None or len(grp) < capabilities.max_slots_per_group
+        )
+        if used[idx] + sig.binding.width <= capabilities.max_bytes_per_group and slot_ok:
+            grp.append(sig)
+            used[idx] += sig.binding.width
+            return
+    if len(groups) >= capabilities.max_groups:
+        raise ValueError(
+            f"selected signals exceed {capabilities.max_groups} groups x "
+            f"{capabilities.max_bytes_per_group} bytes"
+        )
+    groups.append([sig])
+    used.append(sig.binding.width)
+
+
+def pack_dynamic_groups(
+    signals: Sequence[DynamicSignalDef],
+    capabilities: DynamicWatchCapabilities,
+    *,
+    divider: int = 1,
+    generation: int = 1,
+) -> DynamicWatchPlan:
+    """Deterministically pack ``signals`` into watch groups under ``capabilities``."""
+    items = tuple(signals)
+    _validate_pack_inputs(items, capabilities, divider)
 
     ordered = sorted(items, key=lambda item: (-item.binding.width, item.key))
     groups: list[list[DynamicSignalDef]] = []
     used: list[int] = []
     for sig in ordered:
-        placed = False
-        for idx, grp in enumerate(groups):
-            slot_ok = (
-                capabilities.max_slots_per_group is None
-                or len(grp) < capabilities.max_slots_per_group
-            )
-            if used[idx] + sig.binding.width <= capabilities.max_bytes_per_group and slot_ok:
-                grp.append(sig)
-                used[idx] += sig.binding.width
-                placed = True
-                break
-        if not placed:
-            if len(groups) >= capabilities.max_groups:
-                raise ValueError(
-                    f"selected signals exceed {capabilities.max_groups} groups x "
-                    f"{capabilities.max_bytes_per_group} bytes"
-                )
-            groups.append([sig])
-            used.append(sig.binding.width)
+        _place_signal_in_groups(sig, groups, used, capabilities)
 
     bytes_used = sum(used)
     bytes_capacity = capabilities.max_groups * capabilities.max_bytes_per_group
@@ -187,27 +210,21 @@ class DynamicWatchProvider(Protocol):
     provider_id: str
     display_name: str
 
-    def capabilities(self) -> DynamicWatchCapabilities:
-        ...
+    def capabilities(self) -> DynamicWatchCapabilities: ...
 
     def catalog_for(
         self, ecu_identity: Mapping[str, Any] | None = None
-    ) -> DynamicSignalCatalog | None:
-        ...
+    ) -> DynamicSignalCatalog | None: ...
 
     def plan(
         self, signals: Sequence[DynamicSignalDef], *, divider: int = 1
-    ) -> DynamicWatchPlan:
-        ...
+    ) -> DynamicWatchPlan: ...
 
-    def apply(self, connection: Any, plan: DynamicWatchPlan) -> DynamicWatchStatus:
-        ...
+    def apply(self, connection: object, plan: DynamicWatchPlan) -> DynamicWatchStatus: ...
 
-    def clear(self, connection: Any) -> DynamicWatchStatus:
-        ...
+    def clear(self, connection: object) -> DynamicWatchStatus: ...
 
-    def status(self) -> DynamicWatchStatus:
-        ...
+    def status(self) -> DynamicWatchStatus: ...
 
 
 class DynamicWatchRegistry:
@@ -219,9 +236,7 @@ class DynamicWatchRegistry:
         for provider in providers:
             self.register(provider)
 
-    def register(
-        self, provider: DynamicWatchProvider, *, replace: bool = True
-    ) -> None:
+    def register(self, provider: DynamicWatchProvider, *, replace: bool = True) -> None:
         pid = provider.provider_id.strip().lower()
         if not pid:
             raise ValueError("DynamicWatchProvider.provider_id cannot be empty")
@@ -241,9 +256,7 @@ class DynamicWatchRegistry:
         return self._providers.get(provider_id.strip().lower())
 
     def providers(self) -> tuple[DynamicWatchProvider, ...]:
-        return tuple(
-            self._providers[pid] for pid in self._order if pid in self._providers
-        )
+        return tuple(self._providers[pid] for pid in self._order if pid in self._providers)
 
     def __len__(self) -> int:
         return len(self._providers)
