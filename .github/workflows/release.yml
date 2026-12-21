@@ -93,7 +93,7 @@ jobs:
           test "${#wheels[@]}" -eq 1
           test "${#sdists[@]}" -eq 1
           expected_version="${GITHUB_REF_NAME#v}"
-          smoke_code='import os, nulz_telemetry as nt; assert nt.__version__ == os.environ["EXPECTED_VERSION"], f"{nt.__version__} != {os.environ[\"EXPECTED_VERSION\"]}"; assert hasattr(nt, "TelemetryFrameDecoder")'
+          smoke_code='import os, nulz_telemetry as nt; expected = os.environ["EXPECTED_VERSION"]; assert nt.__version__ == expected, f"{nt.__version__} != {expected}"; assert hasattr(nt, "TelemetryFrameDecoder")'
           EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${wheels[0]}" python -c "${smoke_code}"
           EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${sdists[0]}" python -c "${smoke_code}"
       - name: Compute SHA256SUMS
