@@ -85,21 +85,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           rm -rf dist
           uv build
           wheels=(dist/*.whl)
           sdists=(dist/*.tar.gz)
           test "${#wheels[@]}" -eq 1
           test "${#sdists[@]}" -eq 1
-          smoke_code='import nulz_telemetry as nt; assert nt.__version__; assert hasattr(nt, "TelemetryFrameDecoder")'
-          uv run --isolated --no-project --python 3.11 --with "${wheels[0]}" python -c "${smoke_code}"
-          uv run --isolated --no-project --python 3.11 --with "${sdists[0]}" python -c "${smoke_code}"
+          expected_version="${GITHUB_REF_NAME#v}"
+          smoke_code='import os, nulz_telemetry as nt; assert nt.__version__ == os.environ["EXPECTED_VERSION"], f"{nt.__version__} != {os.environ[\"EXPECTED_VERSION\"]}"; assert hasattr(nt, "TelemetryFrameDecoder")'
+          EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${wheels[0]}" python -c "${smoke_code}"
+          EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${sdists[0]}" python -c "${smoke_code}"
       - name: Compute SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
           cd dist
-          sha256sum ./*.whl ./*.tar.gz > SHA256SUMS.txt
+          sha256sum -- *.whl *.tar.gz > SHA256SUMS.txt
       - name: Publish GitHub Release
         shell: bash
         env:

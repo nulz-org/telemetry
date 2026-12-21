@@ -43,8 +43,18 @@ def _sign_extend(raw: int, bit_length: int) -> int:
     return raw
 
 
+def _slice_bytes(
+    data: bytes | bytearray | memoryview,
+    start: int,
+    end: int,
+) -> bytes | bytearray:
+    if isinstance(data, (bytes, bytearray)):
+        return data[start:end]
+    return bytes(data[start:end])
+
+
 def _extract_byte_aligned(
-    buf: bytes | bytearray,
+    data: bytes | bytearray | memoryview,
     offset: int | None,
     width: int | None,
     byte_order: ByteOrder,
@@ -53,9 +63,9 @@ def _extract_byte_aligned(
 ) -> int | None:
     if offset is None or width is None:
         raise ValueError("both offset and width are required for byte-aligned extraction")
-    if offset < 0 or width <= 0 or offset + width > len(buf):
+    if offset < 0 or width <= 0 or offset + width > len(data):
         return None
-    return int.from_bytes(buf[offset : offset + width], byte_order, signed=signed)
+    return int.from_bytes(data[offset : offset + width], byte_order, signed=signed)
 
 
 def _validate_bit_spec(
@@ -78,58 +88,65 @@ def _validate_bit_spec(
 
 
 def _extract_lsb0(
-    buf: bytes | bytearray,
+    data: bytes | bytearray | memoryview,
     bit_offset: int,
     bit_length: int,
     *,
     signed: bool,
 ) -> int | None:
-    if (bit_offset + bit_length + 7) // _BITS_PER_BYTE > len(buf):
+    end_byte = (bit_offset + bit_length + 7) // _BITS_PER_BYTE
+    if end_byte > len(data):
         return None
+    start_byte = bit_offset >> 3
+    window = _slice_bytes(data, start_byte, end_byte)
     raw = 0
     for i in range(bit_length):
         pos = bit_offset + i
-        bit = (buf[pos >> 3] >> (pos & 7)) & 1
+        bit = (window[(pos >> 3) - start_byte] >> (pos & 7)) & 1
         raw |= bit << i
     return _sign_extend(raw, bit_length) if signed else raw
 
 
 def _extract_msb0(
-    buf: bytes | bytearray,
+    data: bytes | bytearray | memoryview,
     bit_offset: int,
     bit_length: int,
     *,
     signed: bool,
 ) -> int | None:
-    if (bit_offset + bit_length + 7) // _BITS_PER_BYTE > len(buf):
+    end_byte = (bit_offset + bit_length + 7) // _BITS_PER_BYTE
+    if end_byte > len(data):
         return None
+    start_byte = bit_offset >> 3
+    window = _slice_bytes(data, start_byte, end_byte)
     raw = 0
     for i in range(bit_length):
         pos = bit_offset + i
-        byte_idx = pos >> 3
+        byte_idx = (pos >> 3) - start_byte
         bit_in_byte = 7 - (pos & 7)
-        bit = (buf[byte_idx] >> bit_in_byte) & 1
+        bit = (window[byte_idx] >> bit_in_byte) & 1
         raw = (raw << 1) | bit
     return _sign_extend(raw, bit_length) if signed else raw
 
 
 def _extract_dbc_motorola(
-    buf: bytes | bytearray,
+    data: bytes | bytearray | memoryview,
     bit_offset: int,
     bit_length: int,
     *,
     signed: bool,
 ) -> int | None:
-    nbytes = len(buf)
-    byte_idx = bit_offset // _BITS_PER_BYTE
+    start_byte = bit_offset // _BITS_PER_BYTE
     bit_in_byte = bit_offset % _BITS_PER_BYTE
-    if byte_idx >= nbytes:
+    rem_bits = bit_length - (bit_in_byte + 1)
+    end_byte = start_byte + 1 + (0 if rem_bits <= 0 else (rem_bits + 7) // _BITS_PER_BYTE)
+    if end_byte > len(data):
         return None
+    window = _slice_bytes(data, start_byte, end_byte)
+    byte_idx = 0
     raw = 0
     for _ in range(bit_length):
-        if byte_idx >= nbytes:
-            return None
-        bit = (buf[byte_idx] >> bit_in_byte) & 1
+        bit = (window[byte_idx] >> bit_in_byte) & 1
         raw = (raw << 1) | bit
         if bit_in_byte == 0:
             byte_idx += 1
@@ -164,13 +181,12 @@ def extract_bits(  # noqa: PLR0913
     """
     if byte_order not in ("big", "little"):
         raise ValueError(f"unsupported byte_order: {byte_order!r}")
-    buf: bytes | bytearray = data if isinstance(data, (bytes, bytearray)) else bytes(data)
     has_byte = offset is not None or width is not None
     has_bit = bit_offset is not None or bit_length is not None
     if has_byte and has_bit:
         raise ValueError("specify either (offset, width) or (bit_offset, bit_length), not both")
     if has_byte:
-        return _extract_byte_aligned(buf, offset, width, byte_order, signed=signed)
+        return _extract_byte_aligned(data, offset, width, byte_order, signed=signed)
 
     b_off, b_len = _validate_bit_spec(bit_offset, bit_length, byte_order, bit_numbering)
     if b_len <= 0 or b_len > _MAX_BIT_LENGTH or b_off < 0:
@@ -182,7 +198,7 @@ def extract_bits(  # noqa: PLR0913
         and bit_numbering in ("msb0", "lsb0")
     ):
         return _extract_byte_aligned(
-            buf,
+            data,
             b_off // _BITS_PER_BYTE,
             b_len // _BITS_PER_BYTE,
             byte_order,
@@ -190,10 +206,10 @@ def extract_bits(  # noqa: PLR0913
         )
 
     if bit_numbering == "lsb0":
-        return _extract_lsb0(buf, b_off, b_len, signed=signed)
+        return _extract_lsb0(data, b_off, b_len, signed=signed)
     if bit_numbering == "msb0":
-        return _extract_msb0(buf, b_off, b_len, signed=signed)
-    return _extract_dbc_motorola(buf, b_off, b_len, signed=signed)
+        return _extract_msb0(data, b_off, b_len, signed=signed)
+    return _extract_dbc_motorola(data, b_off, b_len, signed=signed)
 
 
 __all__ = [

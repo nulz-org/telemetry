@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -319,11 +319,18 @@ def _parse_signal(frame_id: object, s_raw: object, frame_order: ByteOrder) -> Si
     )
 
 
-def _parse_frames(raw_frames: object, default_order: ByteOrder) -> tuple[FrameDef, ...]:
-    if not isinstance(raw_frames, (list, tuple)):
+def _require_sequence(raw: object, field_name: str) -> Sequence[Any]:
+    if raw is None:
         return ()
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise TelemetryDefError(f"'{field_name}' must be a sequence")
+    return raw
+
+
+def _parse_frames(raw_frames: object, default_order: ByteOrder) -> tuple[FrameDef, ...]:
+    items = _require_sequence(raw_frames, "frames")
     frames: list[FrameDef] = []
-    for f_raw in raw_frames:
+    for f_raw in items:
         if not isinstance(f_raw, Mapping):
             raise TelemetryDefError("each entry in 'frames' must be a mapping")
         if "id" not in f_raw:
@@ -361,10 +368,9 @@ def _parse_frames(raw_frames: object, default_order: ByteOrder) -> tuple[FrameDe
 
 
 def _parse_poll_signals(raw_polls: object, default_order: ByteOrder) -> tuple[PollSignalDef, ...]:
-    if not isinstance(raw_polls, (list, tuple)):
-        return ()
+    items = _require_sequence(raw_polls, "poll_signals")
     poll_signals: list[PollSignalDef] = []
-    for p_raw in raw_polls:
+    for p_raw in items:
         if not isinstance(p_raw, Mapping):
             raise TelemetryDefError("each entry in 'poll_signals' must be a mapping")
         if "key" not in p_raw or "binding" not in p_raw:
@@ -389,10 +395,9 @@ def _parse_poll_signals(raw_polls: object, default_order: ByteOrder) -> tuple[Po
 
 
 def _parse_variants(raw_variants: object) -> tuple[VariantRule, ...]:
-    if not isinstance(raw_variants, (list, tuple)):
-        return ()
+    items = _require_sequence(raw_variants, "variants")
     variants: list[VariantRule] = []
-    for v_raw in raw_variants:
+    for v_raw in items:
         if not isinstance(v_raw, Mapping):
             raise TelemetryDefError("each entry in 'variants' must be a mapping")
         if "id" not in v_raw:
@@ -415,10 +420,9 @@ def _parse_variants(raw_variants: object) -> tuple[VariantRule, ...]:
 
 
 def _parse_derived(raw_derived: object) -> tuple[DerivedChannelDef, ...]:
-    if not isinstance(raw_derived, (list, tuple)):
-        return ()
+    items = _require_sequence(raw_derived, "derived")
     derived: list[DerivedChannelDef] = []
-    for d_raw in raw_derived:
+    for d_raw in items:
         if not isinstance(d_raw, Mapping):
             raise TelemetryDefError("each entry in 'derived' must be a mapping")
         if "key" not in d_raw or "formula" not in d_raw:
@@ -459,10 +463,10 @@ def load_telemetry_def(source: Mapping[str, Any] | Path | str) -> TelemetryDef:
         base_can_id=base_can_id,
         wire_identity=_parse_wire_identity(doc.get("wire_identity")),
         control=_parse_control(doc.get("control")),
-        frames=_parse_frames(doc.get("frames", ()), default_order),
-        poll_signals=_parse_poll_signals(doc.get("poll_signals", ()), default_order),
-        variants=_parse_variants(doc.get("variants", ())),
-        derived=_parse_derived(doc.get("derived", ())),
+        frames=_parse_frames(doc.get("frames"), default_order),
+        poll_signals=_parse_poll_signals(doc.get("poll_signals"), default_order),
+        variants=_parse_variants(doc.get("variants")),
+        derived=_parse_derived(doc.get("derived")),
     )
 
     _validate_telemetry_def(tdef)

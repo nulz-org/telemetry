@@ -24,7 +24,7 @@ lint:
 	$(UV) run vulture
 	$(UV) run python scripts/check_file_limits.py
 	$(UV) run actionlint -shellcheck shellcheck
-	@sh_files="$$(git ls-files '*.sh')"; \
+	@sh_files="$$(git ls-files --cached --others --exclude-standard '*.sh')"; \
 	if [ -n "$$sh_files" ]; then \
 		printf '%s\n' "$$sh_files" | xargs $(UV) run shellcheck; \
 	fi

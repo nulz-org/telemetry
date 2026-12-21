@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -83,34 +84,57 @@ def count_physical_lines(path: Path) -> int:
         return sum(1 for _ in fh)
 
 
-def discover_python_files(root: Path, exclude: tuple[str, ...]) -> list[Path]:
+def _discover_via_git(root: Path, exclude: tuple[str, ...]) -> list[Path] | None:
     git_dir = root / ".git"
     git_bin = shutil.which("git")
-    if git_dir.exists() and git_bin is not None:
-        proc = subprocess.run(  # noqa: S603
-            [git_bin, "ls-files", "--cached", "--others", "--exclude-standard", "*.py"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            files: list[Path] = []
-            for raw in proc.stdout.splitlines():
-                rel = Path(raw)
-                full = root / rel
-                if full.is_file() and not full.is_symlink() and not is_excluded(rel, exclude):
-                    files.append(rel)
-            return sorted(files)
-
-    files = []
-    for path in root.rglob("*.py"):
-        if path.is_symlink() or not path.is_file():
+    if not git_dir.exists() or git_bin is None:
+        return None
+    proc = subprocess.run(  # noqa: S603
+        [git_bin, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.py"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    files: list[Path] = []
+    for raw in proc.stdout.split("\0"):
+        if not raw:
             continue
-        rel = path.relative_to(root)
-        if not is_excluded(rel, exclude):
+        rel = Path(raw)
+        full = root / rel
+        if full.is_file() and not full.is_symlink() and not is_excluded(rel, exclude):
             files.append(rel)
     return sorted(files)
+
+
+def _discover_via_walk(root: Path, exclude: tuple[str, ...]) -> list[Path]:
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not (Path(dirpath) / d).is_symlink() and not is_excluded(rel_dir / d, exclude)
+        ]
+        for filename in filenames:
+            if not filename.endswith(".py"):
+                continue
+            full = Path(dirpath) / filename
+            if full.is_symlink() or not full.is_file():
+                continue
+            rel = rel_dir / filename
+            if not is_excluded(rel, exclude):
+                files.append(rel)
+    return sorted(files)
+
+
+def discover_python_files(root: Path, exclude: tuple[str, ...]) -> list[Path]:
+    git_files = _discover_via_git(root, exclude)
+    if git_files is not None:
+        return git_files
+    return _discover_via_walk(root, exclude)
 
 
 def check_files(

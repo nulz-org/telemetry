@@ -202,7 +202,7 @@ def _sanitize_vec_infinities(buf: array[float]) -> array[float]:
 def _eval_vec_name(
     node: ast.Name,
     bindings: Mapping[str, str],
-    cols_by_key: Mapping[str, Sequence[float]],
+    cols_by_key: Mapping[str, Sequence[float | None]],
     length: int,
 ) -> array[float]:
     if node.id == _NULL_PLACEHOLDER:
@@ -215,13 +215,13 @@ def _eval_vec_name(
         return _sanitize_vec_infinities(col)
     nan = math.nan
     isfinite = math.isfinite
-    return array("f", (float(v) if isfinite(v) else nan for v in col))
+    return array("f", (float(v) if (v is not None and isfinite(v)) else nan for v in col))
 
 
 def _eval_vec_binop(
     node: ast.BinOp,
     bindings: Mapping[str, str],
-    cols_by_key: Mapping[str, Sequence[float]],
+    cols_by_key: Mapping[str, Sequence[float | None]],
     length: int,
 ) -> array[float] | None:
     op = node.op
@@ -248,7 +248,7 @@ def _eval_vec_binop(
 def _eval_vec_unary(
     node: ast.UnaryOp,
     bindings: Mapping[str, str],
-    cols_by_key: Mapping[str, Sequence[float]],
+    cols_by_key: Mapping[str, Sequence[float | None]],
     length: int,
 ) -> array[float] | None:
     sub = _eval_vec_ast(node.operand, bindings, cols_by_key, length)
@@ -264,7 +264,7 @@ def _eval_vec_unary(
 def _eval_vec_ast(
     node: ast.AST,
     bindings: Mapping[str, str],
-    cols_by_key: Mapping[str, Sequence[float]],
+    cols_by_key: Mapping[str, Sequence[float | None]],
     length: int,
 ) -> array[float] | None:
     if isinstance(node, ast.Expression):
@@ -575,7 +575,7 @@ def evaluate_compiled(
 
 def eval_compiled_vector(
     compiled: CompiledFormula,
-    cols_by_key: Mapping[str, Sequence[float]],
+    cols_by_key: Mapping[str, Sequence[float | None]],
     length: int,
 ) -> array[float] | None:
     """Fast vectorized evaluation for pure arithmetic compiled formulas, or None."""

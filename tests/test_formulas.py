@@ -38,6 +38,16 @@ class FormulasAndDerivedTest(unittest.TestCase):
         self.assertTrue(math.isnan(out[1]))
         self.assertAlmostEqual(out[2], 12.0, places=5)
 
+        out_sparse = eval_compiled_vector(
+            comp,
+            {"a": [10.0, None, 20.0], "b": [2.0, 4.0, None]},
+            3,
+        )
+        assert out_sparse is not None
+        self.assertAlmostEqual(out_sparse[0], 6.0, places=5)
+        self.assertTrue(math.isnan(out_sparse[1]))
+        self.assertTrue(math.isnan(out_sparse[2]))
+
         # Stateful formulas return None from vector fast path
         stateful = compile_formula("ema(a, 0.2)", lookup, allow_stateful=True)
         self.assertIsNone(eval_compiled_vector(stateful, {"a": array("f", [1.0, 2.0])}, 2))
