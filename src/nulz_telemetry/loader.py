@@ -9,7 +9,7 @@ import tomllib
 from typing import Any, Mapping
 
 from nulz_telemetry.bits import ByteOrder
-from nulz_telemetry.catalog import DynamicBinding
+from nulz_telemetry.catalog import dynamic_binding_from_dict
 from nulz_telemetry.channels import ChannelDef, ChannelLookup, channel_def_from_dict
 from nulz_telemetry.codecs import codec_from_dict
 from nulz_telemetry.derived import DerivedEngine
@@ -324,19 +324,8 @@ def load_telemetry_def(source: Mapping[str, Any] | Path | str) -> TelemetryDef:
         if "key" not in p_raw or "binding" not in p_raw:
             raise TelemetryDefError("poll_signal entry requires 'key' and 'binding'")
         key = str(p_raw["key"]).strip()
-        b_raw = p_raw["binding"]
         try:
-            binding = DynamicBinding(
-                kind=str(b_raw["kind"]).strip().lower(),  # type: ignore[arg-type]
-                address=_parse_int(b_raw["address"]),
-                width=int(b_raw.get("width", 1)),
-                offset=int(b_raw.get("offset", 0)),
-                signed=bool(b_raw.get("signed", False)),
-                byte_order=str(b_raw.get("byte_order", default_order)).strip().lower(),  # type: ignore[arg-type]
-                bit_offset=None if b_raw.get("bit_offset") is None else int(b_raw["bit_offset"]),
-                bit_length=None if b_raw.get("bit_length") is None else int(b_raw["bit_length"]),
-                bit_numbering=str(b_raw.get("bit_numbering", "msb0")).strip().lower(),  # type: ignore[arg-type]
-            )
+            binding = dynamic_binding_from_dict(p_raw["binding"], default_order=default_order)
             codec = codec_from_dict(p_raw.get("codec"))
             channel = channel_def_from_dict(p_raw.get("channel") or {}, key=key)
         except (KeyError, ValueError, TypeError) as exc:

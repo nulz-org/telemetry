@@ -345,7 +345,6 @@ __all__ = [
     "TelemetryDefError",
     "VariantRule",
     "WireIdentitySpec",
-    "_SKIP_SIGNAL",
     "compute_wire_crc16",
     "crc16_ccitt_false",
 ]

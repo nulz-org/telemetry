@@ -187,6 +187,29 @@ class DynamicSignalCatalog:
         return bool(fam and fam in {f.lower() for f in self.ecu_families})
 
 
+def dynamic_binding_from_dict(
+    data: Mapping[str, Any],
+    *,
+    default_order: ByteOrder = "big",
+) -> DynamicBinding:
+    """Parse a ``DynamicBinding`` from a JSON/TOML dictionary."""
+    if not isinstance(data, Mapping):
+        raise ValueError("dynamic binding must be a mapping")
+    if "kind" not in data or "address" not in data:
+        raise ValueError("dynamic binding requires 'kind' and 'address'")
+    return DynamicBinding(
+        kind=str(data["kind"]).strip().lower(),  # type: ignore[arg-type]
+        address=_parse_int(data["address"]),
+        width=int(data.get("width", 1)),
+        offset=int(data.get("offset", 0)),
+        signed=bool(data.get("signed", False)),
+        byte_order=str(data.get("byte_order", default_order)).strip().lower(),  # type: ignore[arg-type]
+        bit_offset=None if data.get("bit_offset") is None else int(data["bit_offset"]),
+        bit_length=None if data.get("bit_length") is None else int(data["bit_length"]),
+        bit_numbering=str(data.get("bit_numbering", "msb0")).strip().lower(),  # type: ignore[arg-type]
+    )
+
+
 def load_dynamic_catalog(source: Mapping[str, Any] | Path | str) -> DynamicSignalCatalog:
     """Load a ``DynamicSignalCatalog`` from a dict, JSON file, or TOML file."""
     if isinstance(source, (Path, str)):
@@ -217,20 +240,10 @@ def load_dynamic_catalog(source: Mapping[str, Any] | Path | str) -> DynamicSigna
             raise ValueError("dynamic catalog signal entry requires 'binding' mapping")
         ch = channel_def_from_dict(entry["channel"])
         codec = codec_from_dict(entry.get("codec"))
-        b_raw = entry["binding"]
-        if "kind" not in b_raw or "address" not in b_raw:
-            raise ValueError(f"dynamic signal {ch.key!r}: binding requires 'kind' and 'address'")
-        binding = DynamicBinding(
-            kind=str(b_raw["kind"]).strip().lower(),  # type: ignore[arg-type]
-            address=_parse_int(b_raw["address"]),
-            width=int(b_raw.get("width", 1)),
-            offset=int(b_raw.get("offset", 0)),
-            signed=bool(b_raw.get("signed", False)),
-            byte_order=str(b_raw.get("byte_order", "big")).strip().lower(),  # type: ignore[arg-type]
-            bit_offset=None if b_raw.get("bit_offset") is None else int(b_raw["bit_offset"]),
-            bit_length=None if b_raw.get("bit_length") is None else int(b_raw["bit_length"]),
-            bit_numbering=str(b_raw.get("bit_numbering", "msb0")).strip().lower(),  # type: ignore[arg-type]
-        )
+        try:
+            binding = dynamic_binding_from_dict(entry["binding"])
+        except ValueError as exc:
+            raise ValueError(f"dynamic signal {ch.key!r}: {exc}") from exc
         safety = str(entry.get("read_safety", "safe")).strip().lower()
         signals.append(
             DynamicSignalDef(
@@ -274,5 +287,6 @@ __all__ = [
     "DynamicSignalDef",
     "DynamicWatchPreset",
     "ReadSafety",
+    "dynamic_binding_from_dict",
     "load_dynamic_catalog",
 ]
