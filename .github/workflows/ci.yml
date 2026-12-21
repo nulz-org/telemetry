@@ -79,6 +79,7 @@ jobs:
           sdists=(dist/*.tar.gz)
           test "${#wheels[@]}" -eq 1
           test "${#sdists[@]}" -eq 1
-          smoke_code='import nulz_telemetry as nt; assert nt.__version__; assert hasattr(nt, "TelemetryFrameDecoder")'
-          uv run --isolated --no-project --python 3.11 --with "${wheels[0]}" python -c "${smoke_code}"
-          uv run --isolated --no-project --python 3.11 --with "${sdists[0]}" python -c "${smoke_code}"
+          expected_version=$(uv run --no-project --python 3.11 python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"])')
+          smoke_code='import os, nulz_telemetry as nt; expected = os.environ["EXPECTED_VERSION"]; assert nt.__version__ == expected, f"{nt.__version__} != {expected}"; assert hasattr(nt, "TelemetryFrameDecoder")'
+          EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${wheels[0]}" python -c "${smoke_code}"
+          EXPECTED_VERSION="${expected_version}" uv run --isolated --no-project --python 3.11 --with "${sdists[0]}" python -c "${smoke_code}"
