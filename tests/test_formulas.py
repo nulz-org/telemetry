@@ -5,12 +5,16 @@ from __future__ import annotations
 import math
 import unittest
 from array import array
+from typing import TYPE_CHECKING
 
 from nulz_telemetry.channels import ChannelDef, ChannelLookup
 from nulz_telemetry.derived import DerivedEngine
 from nulz_telemetry.formula_ast import FormulaError, detect_cycle
 from nulz_telemetry.formula_eval import compile_formula, eval_compiled_vector, evaluate_compiled
 from nulz_telemetry.formula_state import StatefulEvalContext
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class FormulasAndDerivedTest(unittest.TestCase):
@@ -68,6 +72,40 @@ class FormulasAndDerivedTest(unittest.TestCase):
         self.assertAlmostEqual(deriv_val, 100.0, places=4)
         # Rewind clears history cleanly
         self.assertIsNone(ctx.step_deriv(1, 5.0, 0.2, 0.05))
+
+    def test_derived_engine_accepts_typed_custom_catalog_protocols(self) -> None:
+        base = (
+            ChannelDef(key="a", label="A"),
+            ChannelDef(key="b", label="B"),
+        )
+
+        class _SequenceVirtualCatalog:
+            def __init__(self, lookup: ChannelLookup) -> None:
+                self._lookup = lookup
+
+            def with_virtuals(self, virtuals: Sequence[ChannelDef]) -> ChannelLookup:
+                return self._lookup.with_extra(virtuals)
+
+        class _ListExtraCatalog:
+            def __init__(self, lookup: ChannelLookup) -> None:
+                self._lookup = lookup
+
+            def with_extra(self, extra: list[ChannelDef]) -> ChannelLookup:
+                return self._lookup.with_extra(extra)
+
+        eng_virt = DerivedEngine(
+            _SequenceVirtualCatalog(ChannelLookup(base)),
+            [(ChannelDef(key="c", label="C"), "a + b")],
+        )
+        self.assertEqual(eng_virt.errors, {})
+        self.assertEqual(eng_virt.evaluate_all({"a": 1.5, "b": 2.5}), {"c": 4.0})
+
+        eng_extra = DerivedEngine(
+            _ListExtraCatalog(ChannelLookup(base)),
+            [(ChannelDef(key="d", label="D"), "a * b")],
+        )
+        self.assertEqual(eng_extra.errors, {})
+        self.assertEqual(eng_extra.evaluate_all({"a": 3.0, "b": 4.0}), {"d": 12.0})
 
 
 if __name__ == "__main__":

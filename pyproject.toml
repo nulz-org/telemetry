@@ -126,5 +126,5 @@ known_first_party = ["nulz_telemetry"]
 extend_exclude = ["scripts/vulture_whitelist.py"]
 
 [tool.vulture]
-paths = ["src", "scripts", "scripts/vulture_whitelist.py"]
+paths = ["src", "scripts"]
 min_confidence = 80
