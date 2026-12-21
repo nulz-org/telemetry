@@ -24,47 +24,78 @@ class BitExtractionAndCodecTest(unittest.TestCase):
         payload = bytes([0x15, 0xE0, 0x12, 0x34, 0x56, 0x80, 0x00, 0x00])
         self.assertEqual(extract_bits(payload, offset=0, width=2, byte_order="big"), 5600)
         self.assertEqual(
-            extract_bits(payload, bit_offset=16, bit_length=12, byte_order="big", bit_numbering="msb0"),
+            extract_bits(
+                payload, bit_offset=16, bit_length=12, byte_order="big", bit_numbering="msb0"
+            ),
             0x123,
         )
         self.assertEqual(
-            extract_bits(payload, bit_offset=28, bit_length=12, byte_order="big", bit_numbering="msb0"),
+            extract_bits(
+                payload, bit_offset=28, bit_length=12, byte_order="big", bit_numbering="msb0"
+            ),
             0x456,
         )
         self.assertEqual(
-            extract_bits(payload, bit_offset=40, bit_length=10, byte_order="big", bit_numbering="msb0"),
+            extract_bits(
+                payload, bit_offset=40, bit_length=10, byte_order="big", bit_numbering="msb0"
+            ),
             0x200,
         )
         s16 = (-125).to_bytes(2, "little", signed=True)
-        self.assertEqual(extract_bits(s16, offset=0, width=2, byte_order="little", signed=True), -125)
         self.assertEqual(
-            extract_bits(s16, bit_offset=0, bit_length=16, byte_order="little", bit_numbering="lsb0", signed=True),
+            extract_bits(s16, offset=0, width=2, byte_order="little", signed=True), -125
+        )
+        self.assertEqual(
+            extract_bits(
+                s16,
+                bit_offset=0,
+                bit_length=16,
+                byte_order="little",
+                bit_numbering="lsb0",
+                signed=True,
+            ),
             -125,
         )
         mot = (-150).to_bytes(2, "big", signed=True) + bytes(6)
         self.assertEqual(
-            extract_bits(mot, bit_offset=7, bit_length=16, byte_order="big", bit_numbering="dbc_motorola", signed=True),
+            extract_bits(
+                mot,
+                bit_offset=7,
+                bit_length=16,
+                byte_order="big",
+                bit_numbering="dbc_motorola",
+                signed=True,
+            ),
             -150,
         )
         self.assertIsNone(extract_bits(payload[:4], offset=4, width=2))
-        self.assertIsNone(extract_bits(payload[:4], bit_offset=32, bit_length=8, bit_numbering="msb0"))
+        self.assertIsNone(
+            extract_bits(payload[:4], bit_offset=32, bit_length=8, bit_numbering="msb0")
+        )
 
     def test_all_value_codecs_and_roundtrip_serialization(self) -> None:
-        lin = LinearCodec(factor=0.125, offset=0.0, invalid_raw=frozenset({0xFFFF}), valid_range=(0, 65534))
-        self.assertAlmostEqual(lin.decode(5600), 700.0)
+        lin = LinearCodec(
+            factor=0.125, offset=0.0, invalid_raw=frozenset({0xFFFF}), valid_range=(0, 65534)
+        )
+        lin_val = lin.decode(5600)
+        assert lin_val is not None
+        self.assertAlmostEqual(lin_val, 700.0)
         self.assertIsNone(lin.decode(0xFFFF))
         self.assertEqual(codec_from_dict(codec_to_dict(lin)), lin)
 
         expr = ExprCodec(expr="110 - raw", invalid_raw=frozenset({255}))
-        self.assertAlmostEqual(expr.decode(95), 15.0)
+        expr_val = expr.decode(95)
+        assert expr_val is not None
+        self.assertAlmostEqual(expr_val, 15.0)
         self.assertIsNone(expr.decode(255))
         with self.assertRaises(ValueError):
             ExprCodec(expr="__import__('os').system('echo')")
 
         lut = Lut1DCodec(points=((0.0, -40.0), (100.0, 20.0), (200.0, 120.0)), clamp=True)
-        self.assertAlmostEqual(lut.decode(50), -10.0)
-        self.assertAlmostEqual(lut.decode(150), 70.0)
-        self.assertAlmostEqual(lut.decode(250), 120.0)
+        for raw_val, expected in ((50, -10.0), (150, 70.0), (250, 120.0)):
+            lut_val = lut.decode(raw_val)
+            assert lut_val is not None
+            self.assertAlmostEqual(lut_val, expected)
         self.assertEqual(codec_from_dict(codec_to_dict(lut)), lut)
         with self.assertRaises(ValueError):
             Lut1DCodec(points=((0.0, 0.0), (10.0, 10.0)), valid_range=(10, 5))
@@ -81,7 +112,9 @@ class BitExtractionAndCodecTest(unittest.TestCase):
         self.assertEqual(enum_from_list.decode(0x2A), "0x2A")
 
         # Format-string traversal and DoS widths must remain literal text
-        enum_safe = EnumCodec(values=(), default="{raw.__class__.__mro__} / {raw:9999999d} / 0x{raw:02X}")
+        enum_safe = EnumCodec(
+            values=(), default="{raw.__class__.__mro__} / {raw:9999999d} / 0x{raw:02X}"
+        )
         self.assertEqual(
             enum_safe.decode(0x2A),
             "{raw.__class__.__mro__} / {raw:9999999d} / 0x2A",

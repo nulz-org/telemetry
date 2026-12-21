@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections import deque
 import math
+from collections import deque
 
 MAX_STATEFUL_HISTORY = 256
+_MIN_DERIV_POINTS = 2
+_MIN_DERIV_DT_S = 1e-6
 
 
 class StatefulEvalContext:
@@ -34,8 +36,9 @@ class StatefulEvalContext:
             return None
         hist = self._deriv_hist.get(slot_id)
         if hist is None:
-            hist = deque(maxlen=MAX_STATEFUL_HISTORY)
-            self._deriv_hist[slot_id] = hist
+            new_hist: deque[tuple[float, float]] = deque(maxlen=MAX_STATEFUL_HISTORY)
+            self._deriv_hist[slot_id] = new_hist
+            hist = new_hist
         elif hist and timestamp < hist[-1][0]:
             hist.clear()
         if hist and timestamp == hist[-1][0]:
@@ -43,11 +46,11 @@ class StatefulEvalContext:
         else:
             hist.append((timestamp, value))
         cutoff = timestamp - window_s
-        while len(hist) > 2 and hist[1][0] <= cutoff:
+        while len(hist) > _MIN_DERIV_POINTS and hist[1][0] <= cutoff:
             hist.popleft()
         t0, v0 = hist[0]
         dt = timestamp - t0
-        if dt <= 1e-6:
+        if dt <= _MIN_DERIV_DT_S:
             return None
         rate = (value - v0) / dt
         return rate if math.isfinite(rate) else None

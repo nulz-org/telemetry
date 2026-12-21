@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
 import math
-from typing import Any, Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
 
 MAX_FORMULA_LENGTH = 500
 MAX_AST_NODES = 256
@@ -15,6 +18,7 @@ MAX_POWER_EXPONENT = 100.0
 _IF_PLACEHOLDER = "__nulz_if__"
 _NULL_PLACEHOLDER = "__nulz_null__"
 _REF_PREFIX = "__nulz_ref_"
+_IF_ARG_COUNT = 3
 _STATEFUL_FUNCTIONS: dict[str, tuple[int, int]] = {
     "deriv": (2, 2),
     "ema": (2, 2),
@@ -120,6 +124,100 @@ ALLOWED_FUNCTIONS: dict[str, tuple[int, int, Callable[[list[float]], float | Non
 }
 
 
+def _scan_bracket_ref(
+    trimmed: str,
+    start: int,
+    placeholders: dict[str, tuple[str, bool]],
+) -> tuple[str, int]:
+    n = len(trimmed)
+    i = start + 1
+    buf: list[str] = []
+    while i < n and trimmed[i] != "]":
+        if trimmed[i] == "[":
+            raise FormulaError('Nested "[" in channel reference.', i)
+        buf.append(trimmed[i])
+        i += 1
+    if i >= n or trimmed[i] != "]":
+        raise FormulaError('Unclosed "[" channel reference.', start)
+    raw_ref = "".join(buf).strip()
+    if not raw_ref:
+        raise FormulaError("Empty channel reference [].", start)
+    placeholder = f"{_REF_PREFIX}{len(placeholders)}__"
+    placeholders[placeholder] = (raw_ref, True)
+    return placeholder, i + 1
+
+
+def _scan_number(trimmed: str, start: int) -> tuple[str, int]:
+    n = len(trimmed)
+    i = start
+    has_dot = False
+    while i < n and (trimmed[i].isdigit() or trimmed[i] == "."):
+        if trimmed[i] == ".":
+            if has_dot:
+                raise FormulaError("Invalid number literal.", i)
+            has_dot = True
+        i += 1
+    if i < n and trimmed[i] in ("e", "E"):
+        exp_pos = i
+        i += 1
+        if i < n and trimmed[i] in ("+", "-"):
+            i += 1
+        digits_start = i
+        while i < n and trimmed[i].isdigit():
+            i += 1
+        if i == digits_start:
+            raise FormulaError("Invalid exponent in number literal.", exp_pos)
+    raw_num = trimmed[start:i]
+    try:
+        val = float(raw_num)
+    except ValueError as error:
+        raise FormulaError(f'Invalid number "{raw_num}".', start) from error
+    if not math.isfinite(val):
+        raise FormulaError(f'Invalid number "{raw_num}".', start)
+    return raw_num, i
+
+
+def _scan_identifier(trimmed: str, start: int) -> tuple[str, int]:
+    n = len(trimmed)
+    i = start
+    while i < n and (trimmed[i].isalnum() or trimmed[i] == "_"):
+        i += 1
+    ident = trimmed[start:i]
+    if ident.startswith("__"):
+        raise FormulaError(f'Disallowed identifier "{ident}".', start)
+    lower = ident.lower()
+    if lower in ("and", "or", "not"):
+        return f" {lower} ", i
+    if lower == "null":
+        return _NULL_PLACEHOLDER, i
+    if lower == "if":
+        j = i
+        while j < n and trimmed[j].isspace():
+            j += 1
+        if j < n and trimmed[j] == "(":
+            return _IF_PLACEHOLDER, i
+        raise FormulaError('Unexpected keyword "if" without "(".', start)
+    return ident, i
+
+
+def _scan_operator(trimmed: str, i: int) -> tuple[str, int]:
+    two = trimmed[i : i + 2]
+    if two in ("<=", ">=", "==", "!=", "**"):
+        return two, i + 2
+    if two == "&&":
+        return " and ", i + 2
+    if two == "||":
+        return " or ", i + 2
+    ch = trimmed[i]
+    if ch == "^":
+        return " ** ", i + 1
+    if ch == "!":
+        return " not ", i + 1
+    if ch in "+-*/%<>(),":
+        return ch, i + 1
+    raise FormulaError(f'Unexpected character "{ch}".', i)
+
+
 def preprocess_formula(source: str) -> tuple[str, dict[str, tuple[str, bool]]]:
     """Translate formula syntax into a restricted Python expression string."""
     if not isinstance(source, str):
@@ -143,111 +241,155 @@ def preprocess_formula(source: str) -> tuple[str, dict[str, tuple[str, bool]]]:
         if ch.isspace():
             out.append(" ")
             i += 1
-            continue
-
-        if ch == "[":
-            start = i
-            i += 1
-            buf: list[str] = []
-            while i < n and trimmed[i] != "]":
-                if trimmed[i] == "[":
-                    raise FormulaError('Nested "[" in channel reference.', i)
-                buf.append(trimmed[i])
-                i += 1
-            if i >= n or trimmed[i] != "]":
-                raise FormulaError('Unclosed "[" channel reference.', start)
-            i += 1
-            raw_ref = "".join(buf).strip()
-            if not raw_ref:
-                raise FormulaError("Empty channel reference [].", start)
-            placeholder = f"{_REF_PREFIX}{len(placeholders)}__"
-            placeholders[placeholder] = (raw_ref, True)
-            out.append(placeholder)
-            continue
-
-        if ch.isdigit() or (ch == "." and i + 1 < n and trimmed[i + 1].isdigit()):
-            start = i
-            has_dot = False
-            while i < n and (trimmed[i].isdigit() or trimmed[i] == "."):
-                if trimmed[i] == ".":
-                    if has_dot:
-                        raise FormulaError("Invalid number literal.", i)
-                    has_dot = True
-                i += 1
-            if i < n and trimmed[i] in ("e", "E"):
-                exp_pos = i
-                i += 1
-                if i < n and trimmed[i] in ("+", "-"):
-                    i += 1
-                digits_start = i
-                while i < n and trimmed[i].isdigit():
-                    i += 1
-                if i == digits_start:
-                    raise FormulaError("Invalid exponent in number literal.", exp_pos)
-            raw_num = trimmed[start:i]
-            try:
-                val = float(raw_num)
-            except ValueError as error:
-                raise FormulaError(f'Invalid number "{raw_num}".', start) from error
-            if not math.isfinite(val):
-                raise FormulaError(f'Invalid number "{raw_num}".', start)
-            out.append(raw_num)
-            continue
-
-        if ch.isalpha() or ch == "_":
-            start = i
-            while i < n and (trimmed[i].isalnum() or trimmed[i] == "_"):
-                i += 1
-            ident = trimmed[start:i]
-            if ident.startswith("__"):
-                raise FormulaError(f'Disallowed identifier "{ident}".', start)
-            lower = ident.lower()
-            if lower in ("and", "or", "not"):
-                out.append(f" {lower} ")
-            elif lower == "null":
-                out.append(_NULL_PLACEHOLDER)
-            elif lower == "if":
-                j = i
-                while j < n and trimmed[j].isspace():
-                    j += 1
-                if j < n and trimmed[j] == "(":
-                    out.append(_IF_PLACEHOLDER)
-                else:
-                    raise FormulaError('Unexpected keyword "if" without "(".', start)
-            else:
-                out.append(ident)
-            continue
-
-        two = trimmed[i : i + 2]
-        if two in ("<=", ">=", "==", "!=", "**"):
-            out.append(two)
-            i += 2
-            continue
-        if two == "&&":
-            out.append(" and ")
-            i += 2
-            continue
-        if two == "||":
-            out.append(" or ")
-            i += 2
-            continue
-
-        if ch == "^":
-            out.append(" ** ")
-            i += 1
-            continue
-        if ch == "!":
-            out.append(" not ")
-            i += 1
-            continue
-        if ch in "+-*/%<>(),":
-            out.append(ch)
-            i += 1
-            continue
-
-        raise FormulaError(f'Unexpected character "{ch}".', i)
+        elif ch == "[":
+            token, i = _scan_bracket_ref(trimmed, i, placeholders)
+            out.append(token)
+        elif ch.isdigit() or (ch == "." and i + 1 < n and trimmed[i + 1].isdigit()):
+            token, i = _scan_number(trimmed, i)
+            out.append(token)
+        elif ch.isalpha() or ch == "_":
+            token, i = _scan_identifier(trimmed, i)
+            out.append(token)
+        else:
+            token, i = _scan_operator(trimmed, i)
+            out.append(token)
 
     return "".join(out).strip(), placeholders
+
+
+class _AstBinder:
+    def __init__(
+        self,
+        placeholders: Mapping[str, tuple[str, bool]],
+        resolver: Callable[[str, bool], str | None],
+        *,
+        allow_stateful: bool,
+    ) -> None:
+        self._placeholders = placeholders
+        self._resolver = resolver
+        self._allow_stateful = allow_stateful
+        self.bindings: dict[str, str] = {}
+        self.deps: list[str] = []
+        self._seen_deps: set[str] = set()
+        self.unknown: list[str] = []
+        self._node_count = 0
+        self.is_stateful = False
+
+    def walk(self, node: ast.AST, depth: int) -> None:
+        self._node_count += 1
+        if self._node_count > MAX_AST_NODES:
+            raise FormulaError("Formula is too complex.")
+        if depth > MAX_AST_DEPTH:
+            raise FormulaError("Formula nesting depth is too deep.")
+
+        if isinstance(node, ast.Expression):
+            self.walk(node.body, depth + 1)
+        elif isinstance(node, ast.Constant):
+            self._check_constant(node)
+        elif isinstance(node, ast.Name):
+            self._bind_name(node)
+        else:
+            self._walk_compound(node, depth)
+
+    def _walk_compound(self, node: ast.AST, depth: int) -> None:
+        if isinstance(node, ast.UnaryOp):
+            self._check_unary(node, depth)
+        elif isinstance(node, ast.BinOp):
+            self._check_binop(node, depth)
+        elif isinstance(node, ast.BoolOp):
+            self._check_boolop(node, depth)
+        elif isinstance(node, ast.Compare):
+            self._check_compare(node, depth)
+        elif isinstance(node, ast.Call):
+            self._check_call(node, depth)
+        else:
+            raise FormulaError(f"Unsupported expression construct: {type(node).__name__}.")
+
+    @staticmethod
+    def _check_constant(node: ast.Constant) -> None:
+        val = node.value
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(float(val))
+        ):
+            raise FormulaError("Only finite numeric literals are allowed.")
+
+    def _bind_name(self, node: ast.Name) -> None:
+        if not isinstance(node.ctx, ast.Load):
+            raise FormulaError("Invalid reference context.")
+        if node.id == _IF_PLACEHOLDER:
+            raise FormulaError('Unexpected use of "if".')
+        if node.id == _NULL_PLACEHOLDER:
+            return
+        if node.id in self._placeholders:
+            raw_ref, bracketed = self._placeholders[node.id]
+        else:
+            raw_ref, bracketed = node.id, False
+        target = self._resolver(raw_ref, bracketed)
+        if target is None:
+            self.unknown.append(f"[{raw_ref}]" if bracketed else raw_ref)
+            return
+        self.bindings[node.id] = target
+        if target not in self._seen_deps:
+            self._seen_deps.add(target)
+            self.deps.append(target)
+
+    def _check_unary(self, node: ast.UnaryOp, depth: int) -> None:
+        if not isinstance(node.op, (ast.UAdd, ast.USub, ast.Not)):
+            raise FormulaError("Unsupported unary operator.")
+        self.walk(node.operand, depth + 1)
+
+    def _check_binop(self, node: ast.BinOp, depth: int) -> None:
+        if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow)):
+            raise FormulaError("Unsupported binary operator.")
+        self.walk(node.left, depth + 1)
+        self.walk(node.right, depth + 1)
+
+    def _check_boolop(self, node: ast.BoolOp, depth: int) -> None:
+        if not isinstance(node.op, (ast.And, ast.Or)):
+            raise FormulaError("Unsupported boolean operator.")
+        for value in node.values:
+            self.walk(value, depth + 1)
+
+    def _check_compare(self, node: ast.Compare, depth: int) -> None:
+        for op in node.ops:
+            if not isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)):
+                raise FormulaError("Unsupported comparison operator.")
+        self.walk(node.left, depth + 1)
+        for comparator in node.comparators:
+            self.walk(comparator, depth + 1)
+
+    def _check_call(self, node: ast.Call, depth: int) -> None:
+        if not isinstance(node.func, ast.Name):
+            raise FormulaError("Only direct function calls are allowed.")
+        if node.keywords:
+            raise FormulaError("Keyword arguments are not supported in formulas.")
+        for arg in node.args:
+            if isinstance(arg, ast.Starred):
+                raise FormulaError("Starred arguments are not supported.")
+        self._check_call_target(node.func.id, len(node.args))
+        for arg in node.args:
+            self.walk(arg, depth + 1)
+
+    def _check_call_target(self, raw_fn: str, arg_count: int) -> None:
+        if raw_fn == _IF_PLACEHOLDER:
+            if arg_count != _IF_ARG_COUNT:
+                raise FormulaError("if() expects 3 arguments.")
+            return
+        fn_name = raw_fn.lower()
+        if fn_name in _STATEFUL_FUNCTIONS:
+            if not self._allow_stateful:
+                raise FormulaError(f'"{fn_name}()" is only supported in stateful derived channels.')
+            self.is_stateful = True
+            min_args, max_args = _STATEFUL_FUNCTIONS[fn_name]
+        elif fn_name in ALLOWED_FUNCTIONS:
+            min_args, max_args, _fn = ALLOWED_FUNCTIONS[fn_name]
+        else:
+            raise FormulaError(f'Unknown function "{raw_fn}()".')
+        if not min_args <= arg_count <= max_args:
+            expected = str(min_args) if min_args == max_args else f"{min_args}..{max_args}"
+            raise FormulaError(f"{fn_name}() expects {expected} arguments.")
 
 
 def check_ast_and_bind(
@@ -258,119 +400,12 @@ def check_ast_and_bind(
     allow_stateful: bool = False,
 ) -> tuple[dict[str, str], tuple[str, ...], bool]:
     """Validate AST against the strict whitelist and bind all channel names."""
-    bindings: dict[str, str] = {}
-    deps: list[str] = []
-    seen_deps: set[str] = set()
-    unknown: list[str] = []
-    node_count = 0
-    is_stateful = False
-
-    def walk(node: ast.AST, depth: int) -> None:
-        nonlocal node_count, is_stateful
-        node_count += 1
-        if node_count > MAX_AST_NODES:
-            raise FormulaError("Formula is too complex.")
-        if depth > MAX_AST_DEPTH:
-            raise FormulaError("Formula nesting depth is too deep.")
-
-        if isinstance(node, ast.Expression):
-            walk(node.body, depth + 1)
-            return
-
-        if isinstance(node, ast.Constant):
-            if type(node.value) not in (int, float) or not math.isfinite(float(node.value)):
-                raise FormulaError("Only finite numeric literals are allowed.")
-            return
-
-        if isinstance(node, ast.Name):
-            if not isinstance(node.ctx, ast.Load):
-                raise FormulaError("Invalid reference context.")
-            if node.id == _IF_PLACEHOLDER:
-                raise FormulaError('Unexpected use of "if".')
-            if node.id == _NULL_PLACEHOLDER:
-                return
-            if node.id in placeholders:
-                raw_ref, bracketed = placeholders[node.id]
-            else:
-                raw_ref, bracketed = node.id, False
-            target = resolver(raw_ref, bracketed)
-            if target is None:
-                unknown.append(f"[{raw_ref}]" if bracketed else raw_ref)
-            else:
-                bindings[node.id] = target
-                if target not in seen_deps:
-                    seen_deps.add(target)
-                    deps.append(target)
-            return
-
-        if isinstance(node, ast.UnaryOp):
-            if not isinstance(node.op, (ast.UAdd, ast.USub, ast.Not)):
-                raise FormulaError("Unsupported unary operator.")
-            walk(node.operand, depth + 1)
-            return
-
-        if isinstance(node, ast.BinOp):
-            if not isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow)):
-                raise FormulaError("Unsupported binary operator.")
-            walk(node.left, depth + 1)
-            walk(node.right, depth + 1)
-            return
-
-        if isinstance(node, ast.BoolOp):
-            if not isinstance(node.op, (ast.And, ast.Or)):
-                raise FormulaError("Unsupported boolean operator.")
-            for value in node.values:
-                walk(value, depth + 1)
-            return
-
-        if isinstance(node, ast.Compare):
-            for op in node.ops:
-                if not isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.Eq, ast.NotEq)):
-                    raise FormulaError("Unsupported comparison operator.")
-            walk(node.left, depth + 1)
-            for comparator in node.comparators:
-                walk(comparator, depth + 1)
-            return
-
-        if isinstance(node, ast.Call):
-            if not isinstance(node.func, ast.Name):
-                raise FormulaError("Only direct function calls are allowed.")
-            if node.keywords:
-                raise FormulaError("Keyword arguments are not supported in formulas.")
-            for arg in node.args:
-                if isinstance(arg, ast.Starred):
-                    raise FormulaError("Starred arguments are not supported.")
-            raw_fn = node.func.id
-            if raw_fn == _IF_PLACEHOLDER:
-                if len(node.args) != 3:
-                    raise FormulaError("if() expects 3 arguments.")
-            else:
-                fn_name = raw_fn.lower()
-                if fn_name in _STATEFUL_FUNCTIONS:
-                    if not allow_stateful:
-                        raise FormulaError(
-                            f'"{fn_name}()" is only supported in stateful derived channels.'
-                        )
-                    is_stateful = True
-                    min_args, max_args = _STATEFUL_FUNCTIONS[fn_name]
-                elif fn_name in ALLOWED_FUNCTIONS:
-                    min_args, max_args, _fn = ALLOWED_FUNCTIONS[fn_name]
-                else:
-                    raise FormulaError(f'Unknown function "{raw_fn}()".')
-                if not min_args <= len(node.args) <= max_args:
-                    expected = str(min_args) if min_args == max_args else f"{min_args}..{max_args}"
-                    raise FormulaError(f"{fn_name}() expects {expected} arguments.")
-            for arg in node.args:
-                walk(arg, depth + 1)
-            return
-
-        raise FormulaError(f"Unsupported expression construct: {type(node).__name__}.")
-
-    walk(tree, 0)
-    if unknown:
-        formatted = ", ".join(f'"{item}"' for item in unknown)
+    binder = _AstBinder(placeholders, resolver, allow_stateful=allow_stateful)
+    binder.walk(tree, 0)
+    if binder.unknown:
+        formatted = ", ".join(f'"{item}"' for item in binder.unknown)
         raise FormulaError(f"Unknown channel {formatted}.")
-    return bindings, tuple(deps), is_stateful
+    return binder.bindings, tuple(binder.deps), binder.is_stateful
 
 
 def detect_cycle(
@@ -379,9 +414,7 @@ def detect_cycle(
     dependency_graph: Mapping[str, Iterable[str]],
 ) -> tuple[str, ...] | None:
     """Return the cycle path starting at target_key, or None if acyclic."""
-    graph: dict[str, tuple[str, ...]] = {
-        key: tuple(deps) for key, deps in dependency_graph.items()
-    }
+    graph: dict[str, tuple[str, ...]] = {key: tuple(deps) for key, deps in dependency_graph.items()}
     graph[target_key] = tuple(direct_deps)
 
     visiting: set[str] = set()
@@ -391,7 +424,7 @@ def detect_cycle(
     def dfs(node: str) -> tuple[str, ...] | None:
         if node in visiting:
             idx = path.index(node)
-            return tuple([*path[idx:], node])
+            return (*path[idx:], node)
         if node in visited or node not in graph:
             return None
         visiting.add(node)
@@ -410,13 +443,13 @@ def detect_cycle(
 
 __all__ = [
     "ALLOWED_FUNCTIONS",
-    "CompiledFormula",
-    "FormulaError",
-    "FormulaValidation",
     "MAX_AST_DEPTH",
     "MAX_AST_NODES",
     "MAX_FORMULA_LENGTH",
     "MAX_POWER_EXPONENT",
+    "CompiledFormula",
+    "FormulaError",
+    "FormulaValidation",
     "check_ast_and_bind",
     "detect_cycle",
     "preprocess_formula",

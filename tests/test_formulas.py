@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from array import array
 import math
 import unittest
+from array import array
 
 from nulz_telemetry.channels import ChannelDef, ChannelLookup
 from nulz_telemetry.derived import DerivedEngine
@@ -19,7 +19,9 @@ class FormulasAndDerivedTest(unittest.TestCase):
         with self.assertRaises(FormulaError):
             compile_formula("deriv(rpm, 0.2)", lookup)
         comp = compile_formula("if(rpm > 0, rpm / 1000.0, null)", lookup)
-        self.assertAlmostEqual(evaluate_compiled(comp, {"rpm": 3500}.get), 3.5)
+        val = evaluate_compiled(comp, {"rpm": 3500}.get)
+        assert val is not None
+        self.assertAlmostEqual(val, 3.5)
         self.assertIsNone(evaluate_compiled(comp, {"rpm": 0}.get))
         self.assertEqual(detect_cycle("a", ("b",), {"b": ("a",)}), ("a", "b", "a"))
 
@@ -51,7 +53,9 @@ class FormulasAndDerivedTest(unittest.TestCase):
 
         ctx = StatefulEvalContext()
         self.assertIsNone(ctx.step_deriv(1, 0.0, 0.2, 0.0))
-        self.assertAlmostEqual(ctx.step_deriv(1, 10.0, 0.2, 0.1), 100.0, places=4)
+        deriv_val = ctx.step_deriv(1, 10.0, 0.2, 0.1)
+        assert deriv_val is not None
+        self.assertAlmostEqual(deriv_val, 100.0, places=4)
         # Rewind clears history cleanly
         self.assertIsNone(ctx.step_deriv(1, 5.0, 0.2, 0.05))
 

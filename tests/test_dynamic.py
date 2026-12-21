@@ -31,17 +31,34 @@ class DynamicWatchLayer2Test(unittest.TestCase):
                 "rom_ids": ["ECU_A"],
                 "signals": [
                     {
-                        "channel": {"key": "lc_phase", "label": "LC Phase", "group": "Launch", "kind": "enum"},
-                        "codec": {"kind": "enum", "values": {"0": "IDLE", "1": "ACTIVE", "2": "COOLDOWN"}},
+                        "channel": {
+                            "key": "lc_phase",
+                            "label": "LC Phase",
+                            "group": "Launch",
+                            "kind": "enum",
+                        },
+                        "codec": {
+                            "kind": "enum",
+                            "values": {"0": "IDLE", "1": "ACTIVE", "2": "COOLDOWN"},
+                        },
                         "binding": {"kind": "ram", "address": "0xFFFF5D40", "width": 1},
                     },
                     {
-                        "channel": {"key": "lc_target_rpm", "label": "LC Target RPM", "group": "Launch", "unit": "RPM"},
+                        "channel": {
+                            "key": "lc_target_rpm",
+                            "label": "LC Target RPM",
+                            "group": "Launch",
+                            "unit": "RPM",
+                        },
                         "codec": {"kind": "linear", "factor": 12.5, "offset": 0.0},
                         "binding": {"kind": "ram", "address": "0xFFFF5D54", "width": 2},
                     },
                     {
-                        "channel": {"key": "event_counter", "label": "Event counter", "group": "Launch"},
+                        "channel": {
+                            "key": "event_counter",
+                            "label": "Event counter",
+                            "group": "Launch",
+                        },
                         "codec": {"kind": "linear", "factor": 1.0, "offset": 0.0},
                         "binding": {"kind": "ram", "address": "0xFFFF6108", "width": 4},
                     },
@@ -65,6 +82,7 @@ class DynamicWatchLayer2Test(unittest.TestCase):
         plan = pack_dynamic_groups(cat.signals, caps, divider=1, generation=5)
         self.assertEqual(len(plan.groups), 1)
         self.assertEqual(plan.bytes_used, 7)
+        assert plan.estimated_rate_hz is not None
         self.assertAlmostEqual(plan.estimated_rate_hz, 97.65625, places=3)
 
         raw_payload = (42).to_bytes(4, "big") + (320).to_bytes(2, "big") + bytes([1])
@@ -96,7 +114,9 @@ class DynamicWatchLayer2Test(unittest.TestCase):
 
             def apply(self, connection, plan: DynamicWatchPlan) -> DynamicWatchStatus:
                 del connection
-                return DynamicWatchStatus(active=True, generation=plan.generation, group_count=len(plan.groups))
+                return DynamicWatchStatus(
+                    active=True, generation=plan.generation, group_count=len(plan.groups)
+                )
 
             def clear(self, connection) -> DynamicWatchStatus:
                 del connection

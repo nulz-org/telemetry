@@ -3,12 +3,48 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 from nulz_telemetry.channels import ChannelDef, ChannelLookup
 from nulz_telemetry.derived import DerivedEngine
 from nulz_telemetry.loader import resolve_variant
-from nulz_telemetry.model import FrameDef, TelemetryDef, TelemetryDefError, _SKIP_SIGNAL
+from nulz_telemetry.model import _SKIP_SIGNAL, FrameDef, TelemetryDef, TelemetryDefError
+
+_MAX_EXTENDED_CAN_ID = 0x1FFFFFFF
+
+
+@runtime_checkable
+class _FrameSender(Protocol):
+    def send_frame(self, can_id: int, data: bytes) -> object: ...
+
+
+def _decode_matching_frames(
+    frames: tuple[FrameDef, ...],
+    payload: bytes,
+) -> dict[str, Any]:
+    nbytes = len(payload)
+    decoded: dict[str, Any] = {}
+    for frame in frames:
+        if frame.dlc_exact is not None and nbytes != frame.dlc_exact:
+            continue
+        if nbytes < frame.dlc_min:
+            continue
+        mux_val = (
+            frame.mux_selector.placement.extract(payload)
+            if frame.mux_selector is not None
+            else None
+        )
+        for sig in frame.signals:
+            if sig.mux_value is not None and mux_val != sig.mux_value:
+                continue
+            val = sig.decode(payload)
+            if val is _SKIP_SIGNAL:
+                continue
+            decoded[sig.key] = val
+    return decoded
 
 
 class TelemetryFrameDecoder:
@@ -28,7 +64,7 @@ class TelemetryFrameDecoder:
         self.display_name: str = resolved.display_name or resolved.def_id
         self.priority: int = int(priority)
         self.base_can_id: int = int(resolved.base_can_id if base_can_id is None else base_can_id)
-        if self.base_can_id < 0 or self.base_can_id > 0x1FFFFFFF:
+        if self.base_can_id < 0 or self.base_can_id > _MAX_EXTENDED_CAN_ID:
             raise TelemetryDefError(
                 f"base_can_id 0x{self.base_can_id:X} out of range 0..0x1FFFFFFF"
             )
@@ -98,6 +134,41 @@ class TelemetryFrameDecoder:
         self._reported_crc16 = None
         self._schema_verified = False
 
+    def _update_wire_identity(self, decoded: Mapping[str, Any]) -> None:
+        wi = self.telemetry_def.wire_identity
+        if wi is None:
+            return
+        if wi.version_key in decoded and isinstance(decoded[wi.version_key], (int, float)):
+            self._reported_version = int(decoded[wi.version_key])
+        if wi.crc_key in decoded and isinstance(decoded[wi.crc_key], (int, float)):
+            self._reported_crc16 = int(decoded[wi.crc_key])
+        if (
+            self._expected_identity is not None
+            and self._reported_version is not None
+            and self._reported_crc16 is not None
+        ):
+            self._schema_verified = (
+                self._reported_version,
+                self._reported_crc16,
+            ) == self._expected_identity
+
+    def _evaluate_derived(self, decoded: dict[str, Any], timestamp: float) -> None:
+        ts_raw = float(timestamp)
+        ts = ts_raw if math.isfinite(ts_raw) else None
+        derived_vals = self._derived_engine.evaluate_all(
+            self._latest_values,
+            timestamp=ts,
+            changed_keys=decoded.keys(),
+        )
+        for k, v in derived_vals.items():
+            if v is None:
+                if k in self._latest_values:
+                    self._latest_values.pop(k, None)
+                    decoded[k] = None
+            else:
+                decoded[k] = v
+                self._latest_values[k] = v
+
     def decode_frame(
         self,
         can_id: int,
@@ -107,46 +178,13 @@ class TelemetryFrameDecoder:
         timestamp: float = 0.0,
     ) -> Mapping[str, Any] | None:
         frames = self._frames_by_id.get((can_id, bool(is_extended_id)))
-        if not frames:
+        if frames is None or not frames:
             return None
-        payload = bytes(data)
-        nbytes = len(payload)
-        decoded: dict[str, Any] = {}
-
-        for frame in frames:
-            if frame.dlc_exact is not None and nbytes != frame.dlc_exact:
-                continue
-            if nbytes < frame.dlc_min:
-                continue
-            mux_val: int | None = None
-            if frame.mux_selector is not None:
-                mux_val = frame.mux_selector.placement.extract(payload)
-            for sig in frame.signals:
-                if sig.mux_value is not None and mux_val != sig.mux_value:
-                    continue
-                val = sig.decode(payload)
-                if val is _SKIP_SIGNAL:
-                    continue
-                decoded[sig.key] = val
-
+        decoded = _decode_matching_frames(frames, bytes(data))
         if not decoded:
             return None
 
-        wi = self.telemetry_def.wire_identity
-        if wi is not None:
-            if wi.version_key in decoded and isinstance(decoded[wi.version_key], (int, float)):
-                self._reported_version = int(decoded[wi.version_key])
-            if wi.crc_key in decoded and isinstance(decoded[wi.crc_key], (int, float)):
-                self._reported_crc16 = int(decoded[wi.crc_key])
-            if (
-                self._expected_identity is not None
-                and self._reported_version is not None
-                and self._reported_crc16 is not None
-            ):
-                self._schema_verified = (
-                    (self._reported_version, self._reported_crc16) == self._expected_identity
-                )
-
+        self._update_wire_identity(decoded)
         for k, v in decoded.items():
             if v is None:
                 self._latest_values.pop(k, None)
@@ -154,38 +192,24 @@ class TelemetryFrameDecoder:
                 self._latest_values[k] = v
 
         if self.telemetry_def.derived:
-            ts_raw = float(timestamp) if timestamp is not None else None
-            ts = ts_raw if (ts_raw is not None and math.isfinite(ts_raw)) else None
-            derived_vals = self._derived_engine.evaluate_all(
-                self._latest_values,
-                timestamp=ts,
-                changed_keys=decoded.keys(),
-            )
-            for k, v in derived_vals.items():
-                if v is None:
-                    if k in self._latest_values:
-                        self._latest_values.pop(k, None)
-                        decoded[k] = None
-                else:
-                    decoded[k] = v
-                    self._latest_values[k] = v
+            self._evaluate_derived(decoded, timestamp)
 
         return decoded
 
-    def start_stream(self, connection: Any, **options: Any) -> bool:
+    def start_stream(self, connection: object, **options: object) -> bool:
         del options
         ctrl = self.telemetry_def.control
-        if ctrl is None or "start" not in ctrl.commands or not hasattr(connection, "send_frame"):
+        if ctrl is None or "start" not in ctrl.commands or not isinstance(connection, _FrameSender):
             return False
         connection.send_frame(self.base_can_id + ctrl.can_id_offset, ctrl.commands["start"])
         return True
 
-    def stop_stream(self, connection: Any) -> None:
+    def stop_stream(self, connection: object) -> None:
         ctrl = self.telemetry_def.control
-        if ctrl is not None and "stop" in ctrl.commands and hasattr(connection, "send_frame"):
+        if ctrl is not None and "stop" in ctrl.commands and isinstance(connection, _FrameSender):
             connection.send_frame(self.base_can_id + ctrl.can_id_offset, ctrl.commands["stop"])
 
-    def handle_control(self, command: str, payload: Any = None) -> bytes | None:
+    def handle_control(self, command: str, payload: object = None) -> bytes | None:
         del payload
         ctrl = self.telemetry_def.control
         if ctrl is None:

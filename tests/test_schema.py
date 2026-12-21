@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from typing import Any
 
 from nulz_telemetry.decoder import TelemetryFrameDecoder
 from nulz_telemetry.loader import load_telemetry_def, resolve_variant
@@ -10,7 +11,7 @@ from nulz_telemetry.model import TELEMETRY_DEF_SCHEMA, TelemetryDefError, comput
 
 
 class TelemetrySchemaAndDecoderTest(unittest.TestCase):
-    def _sample_oem_doc(self) -> dict:
+    def _sample_oem_doc(self) -> dict[str, Any]:
         return {
             "schema": TELEMETRY_DEF_SCHEMA,
             "id": "oem.can_stream.v3_test",
@@ -42,7 +43,12 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "width": 2,
                             "signed": False,
                             "codec": {"kind": "linear", "factor": 0.00390625, "offset": -100.0},
-                            "channel": {"label": "STFT B1", "group": "Fuel trims", "unit": "%", "semantics": ["stft_b1"]},
+                            "channel": {
+                                "label": "STFT B1",
+                                "group": "Fuel trims",
+                                "unit": "%",
+                                "semantics": ["stft_b1"],
+                            },
                         },
                         {
                             "key": "ltft_b1",
@@ -50,7 +56,12 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "width": 2,
                             "signed": False,
                             "codec": {"kind": "linear", "factor": 0.00390625, "offset": -100.0},
-                            "channel": {"label": "LTFT B1", "group": "Fuel trims", "unit": "%", "semantics": ["ltft_b1"]},
+                            "channel": {
+                                "label": "LTFT B1",
+                                "group": "Fuel trims",
+                                "unit": "%",
+                                "semantics": ["ltft_b1"],
+                            },
                         },
                         {
                             "key": "af_state_factor",
@@ -58,7 +69,11 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "width": 2,
                             "signed": False,
                             "codec": {"kind": "linear", "factor": 0.0078125, "offset": 0.0},
-                            "channel": {"label": "AF state factor", "group": "Air and fuel", "unit": ""},
+                            "channel": {
+                                "label": "AF state factor",
+                                "group": "Air and fuel",
+                                "unit": "",
+                            },
                         },
                         {
                             "key": "measured_afr_b1",
@@ -66,7 +81,12 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "width": 2,
                             "signed": False,
                             "codec": {"kind": "linear", "factor": 0.01, "offset": 0.0},
-                            "channel": {"label": "Measured AFR B1", "group": "Air and fuel", "unit": "AFR", "semantics": ["afr_b1"]},
+                            "channel": {
+                                "label": "Measured AFR B1",
+                                "group": "Air and fuel",
+                                "unit": "AFR",
+                                "semantics": ["afr_b1"],
+                            },
                         },
                     ],
                 },
@@ -78,8 +98,20 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                     "rate_div": 8,
                     "phase": 7,
                     "signals": [
-                        {"key": "protocol_version", "offset": 0, "width": 1, "signed": False, "channel": {"label": "Protocol version"}},
-                        {"key": "schema_crc16", "offset": 2, "width": 2, "signed": False, "channel": {"label": "Schema CRC16"}},
+                        {
+                            "key": "protocol_version",
+                            "offset": 0,
+                            "width": 1,
+                            "signed": False,
+                            "channel": {"label": "Protocol version"},
+                        },
+                        {
+                            "key": "schema_crc16",
+                            "offset": 2,
+                            "width": 2,
+                            "signed": False,
+                            "channel": {"label": "Schema CRC16"},
+                        },
                     ],
                 },
                 {
@@ -93,8 +125,19 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "offset": 0,
                             "width": 2,
                             "signed": False,
-                            "codec": {"kind": "linear", "factor": 0.125, "offset": 0.0, "invalid_raw": [65535]},
-                            "channel": {"label": "Engine speed", "group": "Engine", "unit": "RPM", "digits": 0, "semantics": ["engine_speed"]},
+                            "codec": {
+                                "kind": "linear",
+                                "factor": 0.125,
+                                "offset": 0.0,
+                                "invalid_raw": [65535],
+                            },
+                            "channel": {
+                                "label": "Engine speed",
+                                "group": "Engine",
+                                "unit": "RPM",
+                                "digits": 0,
+                                "semantics": ["engine_speed"],
+                            },
                         },
                         {
                             "key": "can_actual_torque",
@@ -103,7 +146,12 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "byte_order": "big",
                             "bit_numbering": "msb0",
                             "signed": False,
-                            "codec": {"kind": "linear", "factor": 1.0, "offset": 0.0, "invalid_raw": [4095]},
+                            "codec": {
+                                "kind": "linear",
+                                "factor": 1.0,
+                                "offset": 0.0,
+                                "invalid_raw": [4095],
+                            },
                             "channel": {"label": "CAN actual torque", "group": "Torque"},
                         },
                         {
@@ -130,8 +178,18 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "offset": 4,
                             "width": 2,
                             "signed": False,
-                            "codec": {"kind": "linear", "factor": 0.01, "offset": 0.0, "invalid_raw": [65535]},
-                            "channel": {"label": "Vehicle speed", "group": "Vehicle", "unit": "km/h", "semantics": ["vehicle_speed"]},
+                            "codec": {
+                                "kind": "linear",
+                                "factor": 0.01,
+                                "offset": 0.0,
+                                "invalid_raw": [65535],
+                            },
+                            "channel": {
+                                "label": "Vehicle speed",
+                                "group": "Vehicle",
+                                "unit": "km/h",
+                                "semantics": ["vehicle_speed"],
+                            },
                         }
                     ],
                 },
@@ -146,8 +204,16 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                             "offset": 0,
                             "width": 1,
                             "signed": False,
-                            "codec": {"kind": "enum", "values": {"8": "P", "32": "D", "128": "M1"}, "default": "TRANSITION"},
-                            "channel": {"label": "Selector", "group": "Transmission", "kind": "enum"},
+                            "codec": {
+                                "kind": "enum",
+                                "values": {"8": "P", "32": "D", "128": "M1"},
+                                "default": "TRANSITION",
+                            },
+                            "channel": {
+                                "label": "Selector",
+                                "group": "Transmission",
+                                "kind": "enum",
+                            },
                         }
                     ],
                 },
@@ -173,22 +239,40 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                 {
                     "key": "total_fuel_trim_b1_pct",
                     "formula": "stft_b1 + ltft_b1",
-                    "channel": {"label": "Total fuel trim B1", "group": "Fuel trims", "unit": "%", "semantics": ["total_fuel_trim_b1"]},
+                    "channel": {
+                        "label": "Total fuel trim B1",
+                        "group": "Fuel trims",
+                        "unit": "%",
+                        "semantics": ["total_fuel_trim_b1"],
+                    },
                 },
                 {
                     "key": "target_afr",
                     "formula": "if(af_state_factor > 0.1, 14.7 / af_state_factor, null)",
-                    "channel": {"label": "Target AFR", "group": "Air and fuel", "unit": "AFR", "semantics": ["target_afr"]},
+                    "channel": {
+                        "label": "Target AFR",
+                        "group": "Air and fuel",
+                        "unit": "AFR",
+                        "semantics": ["target_afr"],
+                    },
                 },
                 {
                     "key": "lambda_error_b1_pct",
-                    "formula": "if(target_afr > 1.0, (measured_afr_b1 - target_afr) / target_afr * 100.0, null)",
+                    "formula": (
+                        "if(target_afr > 1.0, "
+                        "(measured_afr_b1 - target_afr) / target_afr * 100.0, null)"
+                    ),
                     "channel": {"label": "Lambda error B1", "group": "Air and fuel", "unit": "%"},
                 },
                 {
                     "key": "longitudinal_g",
                     "formula": "ema(deriv(vehicle_speed_kmh, 0.25) / 3.6 / 9.80665, 0.2)",
-                    "channel": {"label": "Longitudinal G", "group": "Vehicle dynamics", "unit": "g", "semantics": ["longitudinal_g"]},
+                    "channel": {
+                        "label": "Longitudinal G",
+                        "group": "Vehicle dynamics",
+                        "unit": "g",
+                        "semantics": ["longitudinal_g"],
+                    },
                 },
             ],
         }
@@ -199,7 +283,9 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
         crc1 = compute_wire_crc16(tdef)
 
         doc2 = self._sample_oem_doc()
-        doc2["derived"].append({"key": "rpm_k", "formula": "rpm / 1000.0", "channel": {"label": "kRPM"}})
+        doc2["derived"].append(
+            {"key": "rpm_k", "formula": "rpm / 1000.0", "channel": {"label": "kRPM"}}
+        )
         doc2["frames"][2]["signals"][0]["channel"]["description"] = "Updated text"
         self.assertEqual(compute_wire_crc16(load_telemetry_def(doc2)), crc1)
 
@@ -225,7 +311,12 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
         self.assertTrue(dec.schema_verified)
         self.assertEqual(dec.reported_identity, (3, crc))
 
-        f0 = (25600).to_bytes(2, "big") + (25600).to_bytes(2, "big") + (128).to_bytes(2, "big") + (1470).to_bytes(2, "big")
+        f0 = (
+            (25600).to_bytes(2, "big")
+            + (25600).to_bytes(2, "big")
+            + (128).to_bytes(2, "big")
+            + (1470).to_bytes(2, "big")
+        )
         out = dec.decode_frame(0x6F0, f0, timestamp=0.10)
         assert out is not None
         self.assertAlmostEqual(out["stft_b1"], 0.0, places=6)
@@ -243,17 +334,28 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
         expected_g = 10.0 / 9.80665
         last_g = None
         for step in range(1, 20):
-            vss_raw = int(round((step * 3.6) * 100))
-            res = dec.decode_frame(0x280, bytes(4) + vss_raw.to_bytes(2, "big"), timestamp=step * 0.1)
+            vss_raw = round((step * 3.6) * 100)
+            res = dec.decode_frame(
+                0x280,
+                bytes(4) + vss_raw.to_bytes(2, "big"),
+                timestamp=step * 0.1,
+            )
             assert res is not None
             if "longitudinal_g" in res:
                 last_g = res["longitudinal_g"]
-        self.assertIsNotNone(last_g)
+        assert last_g is not None
         self.assertAlmostEqual(last_g, expected_g, delta=0.05)
 
-        dec_7at = TelemetryFrameDecoder(locked, variant_context={"ecu_family": "family_b", "transmission": "7AT"})
-        self.assertEqual(dec_7at.decode_frame(0x421, bytes([168]))["gear"], "M6")
-        self.assertEqual(dec.decode_frame(0x421, bytes([168]))["gear"], "TRANSITION")
+        dec_7at = TelemetryFrameDecoder(
+            locked,
+            variant_context={"ecu_family": "family_b", "transmission": "7AT"},
+        )
+        res_7at = dec_7at.decode_frame(0x421, bytes([168]))
+        res_base = dec.decode_frame(0x421, bytes([168]))
+        assert res_7at is not None
+        assert res_base is not None
+        self.assertEqual(res_7at["gear"], "M6")
+        self.assertEqual(res_base["gear"], "TRANSITION")
 
     def test_stale_cache_clearing_and_validation_guards(self) -> None:
         doc = {
@@ -264,15 +366,35 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                     "id": "f0",
                     "can_id": "0x100",
                     "signals": [
-                        {"key": "af_state", "offset": 0, "width": 2, "codec": {"kind": "linear", "factor": 0.01, "invalid_raw": [65535]}},
-                        {"key": "afr", "offset": 2, "width": 2, "codec": {"kind": "linear", "factor": 0.01}},
-                        {"key": "vss", "offset": 4, "width": 2, "codec": {"kind": "linear", "factor": 0.1}},
+                        {
+                            "key": "af_state",
+                            "offset": 0,
+                            "width": 2,
+                            "codec": {"kind": "linear", "factor": 0.01, "invalid_raw": [65535]},
+                        },
+                        {
+                            "key": "afr",
+                            "offset": 2,
+                            "width": 2,
+                            "codec": {"kind": "linear", "factor": 0.01},
+                        },
+                        {
+                            "key": "vss",
+                            "offset": 4,
+                            "width": 2,
+                            "codec": {"kind": "linear", "factor": 0.1},
+                        },
                     ],
                 }
             ],
             "derived": [
                 {"key": "target_afr", "formula": "if(af_state > 0.1, 14.7 / af_state, null)"},
-                {"key": "lambda_err", "formula": "if(target_afr > 1.0, (afr - target_afr) / target_afr * 100.0, null)"},
+                {
+                    "key": "lambda_err",
+                    "formula": (
+                        "if(target_afr > 1.0, (afr - target_afr) / target_afr * 100.0, null)"
+                    ),
+                },
                 {"key": "dvss", "formula": "deriv(vss, 0.2)"},
             ],
         }
@@ -306,7 +428,13 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
             {
                 "schema": TELEMETRY_DEF_SCHEMA,
                 "id": "offset.frame",
-                "frames": [{"id": "f0", "can_id_offset": 8, "signals": [{"key": "a", "offset": 0, "width": 1}]}],
+                "frames": [
+                    {
+                        "id": "f0",
+                        "can_id_offset": 8,
+                        "signals": [{"key": "a", "offset": 0, "width": 1}],
+                    }
+                ],
             }
         )
         with self.assertRaises(TelemetryDefError):
@@ -318,12 +446,22 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                 {
                     "schema": TELEMETRY_DEF_SCHEMA,
                     "id": "variant.typo",
-                    "frames": [{"id": "f0", "can_id": "0x180", "signals": [{"key": "rpm", "offset": 0, "width": 2}]}],
+                    "frames": [
+                        {
+                            "id": "f0",
+                            "can_id": "0x180",
+                            "signals": [{"key": "rpm", "offset": 0, "width": 2}],
+                        }
+                    ],
                     "variants": [
                         {
                             "id": "v_typo",
                             "match": {"ecu_family": ["a"]},
-                            "overrides": {"signals": {"engine_rpm": {"codec": {"kind": "linear", "factor": 1.0}}}},
+                            "overrides": {
+                                "signals": {
+                                    "engine_rpm": {"codec": {"kind": "linear", "factor": 1.0}}
+                                }
+                            },
                         }
                     ],
                 }
@@ -338,16 +476,36 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
                     {
                         "id": "f0",
                         "can_id": "0x100",
-                        "signals": [{"key": "boost", "offset": 0, "width": 2, "channel": {"label": "Boost", "unit": "kPa", "digits": 1}}],
+                        "signals": [
+                            {
+                                "key": "boost",
+                                "offset": 0,
+                                "width": 2,
+                                "channel": {"label": "Boost", "unit": "kPa", "digits": 1},
+                            }
+                        ],
                     }
                 ],
                 "variants": [
-                    {"id": "v1", "match": {"region": ["eu"]}, "overrides": {"signals": {"boost": {"channel": {"unit": "bar"}}}}},
-                    {"id": "v2", "match": {"trim": ["sport"]}, "overrides": {"signals": {"boost": {"channel": {"digits": 3}}}}},
+                    {
+                        "id": "v1",
+                        "match": {"region": ["eu"]},
+                        "overrides": {"signals": {"boost": {"channel": {"unit": "bar"}}}},
+                    },
+                    {
+                        "id": "v2",
+                        "match": {"trim": ["sport"]},
+                        "overrides": {"signals": {"boost": {"channel": {"digits": 3}}}},
+                    },
                 ],
             }
         )
-        ch = resolve_variant(multi_var, {"region": "eu", "trim": "sport"}).frames[0].signals[0].channel
+        ch = (
+            resolve_variant(multi_var, {"region": "eu", "trim": "sport"})
+            .frames[0]
+            .signals[0]
+            .channel
+        )
         self.assertEqual(ch.unit, "bar")
         self.assertEqual(ch.digits, 3)
 

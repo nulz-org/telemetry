@@ -2,18 +2,30 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import json
-from typing import Any, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from nulz_telemetry.bits import BitNumbering, ByteOrder, extract_bits
-from nulz_telemetry.catalog import DynamicBinding
 from nulz_telemetry.channels import ChannelDef, ChannelLookup
-from nulz_telemetry.codecs import ValueCodec
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from nulz_telemetry.catalog import DynamicBinding
+    from nulz_telemetry.codecs import DecodedValue, ValueCodec
 
 TELEMETRY_DEF_SCHEMA = "nulz.telemetry.v1"
 
-_SKIP_SIGNAL = object()
+_MAX_BYTE_WIDTH = 8
+_MAX_BIT_LENGTH = 64
+
+
+class _SkipSignalSentinel:
+    pass
+
+
+_SKIP_SIGNAL = _SkipSignalSentinel()
 
 
 class TelemetryDefError(ValueError):
@@ -26,12 +38,37 @@ def crc16_ccitt_false(data: bytes | bytearray | memoryview) -> int:
     for byte in bytes(data):
         value ^= byte << 8
         for _ in range(8):
-            value = (
-                ((value << 1) ^ 0x1021) & 0xFFFF
-                if value & 0x8000
-                else (value << 1) & 0xFFFF
-            )
+            value = ((value << 1) ^ 0x1021) & 0xFFFF if value & 0x8000 else (value << 1) & 0xFFFF
     return value
+
+
+def _validate_byte_placement(offset: int | None, width: int | None) -> None:
+    if offset is None or width is None:
+        raise TelemetryDefError("SignalPlacement requires both offset and width")
+    if offset < 0 or width <= 0 or width > _MAX_BYTE_WIDTH:
+        raise TelemetryDefError(f"invalid byte placement offset={offset} width={width}")
+
+
+def _validate_bit_placement(
+    bit_offset: int | None,
+    bit_length: int | None,
+    byte_order: ByteOrder,
+    bit_numbering: BitNumbering,
+) -> None:
+    if bit_offset is None or bit_length is None:
+        raise TelemetryDefError("SignalPlacement requires both bit_offset and bit_length")
+    if bit_offset < 0 or bit_length <= 0 or bit_length > _MAX_BIT_LENGTH:
+        raise TelemetryDefError(
+            f"invalid bit placement bit_offset={bit_offset} bit_length={bit_length}"
+        )
+    if bit_numbering == "msb0" and byte_order != "big":
+        raise TelemetryDefError("SignalPlacement bit_numbering='msb0' requires byte_order='big'")
+    if bit_numbering == "lsb0" and byte_order != "little":
+        raise TelemetryDefError("SignalPlacement bit_numbering='lsb0' requires byte_order='little'")
+    if bit_numbering == "dbc_motorola" and byte_order != "big":
+        raise TelemetryDefError(
+            "SignalPlacement bit_numbering='dbc_motorola' requires byte_order='big'"
+        )
 
 
 @dataclass(frozen=True)
@@ -53,28 +90,18 @@ class SignalPlacement:
         has_any_bit = self.bit_offset is not None or self.bit_length is not None
         if has_any_byte and has_any_bit:
             raise TelemetryDefError(
-                "SignalPlacement must specify either (offset, width) or (bit_offset, bit_length), not both"
+                "SignalPlacement must specify either (offset, width) or "
+                "(bit_offset, bit_length), not both"
             )
         if has_any_byte:
-            if self.offset is None or self.width is None:
-                raise TelemetryDefError("SignalPlacement requires both offset and width")
-            if self.offset < 0 or self.width <= 0 or self.width > 8:
-                raise TelemetryDefError(
-                    f"invalid byte placement offset={self.offset} width={self.width}"
-                )
+            _validate_byte_placement(self.offset, self.width)
         elif has_any_bit:
-            if self.bit_offset is None or self.bit_length is None:
-                raise TelemetryDefError("SignalPlacement requires both bit_offset and bit_length")
-            if self.bit_offset < 0 or self.bit_length <= 0 or self.bit_length > 64:
-                raise TelemetryDefError(
-                    f"invalid bit placement bit_offset={self.bit_offset} bit_length={self.bit_length}"
-                )
-            if self.bit_numbering == "msb0" and self.byte_order != "big":
-                raise TelemetryDefError("SignalPlacement bit_numbering='msb0' requires byte_order='big'")
-            if self.bit_numbering == "lsb0" and self.byte_order != "little":
-                raise TelemetryDefError("SignalPlacement bit_numbering='lsb0' requires byte_order='little'")
-            if self.bit_numbering == "dbc_motorola" and self.byte_order != "big":
-                raise TelemetryDefError("SignalPlacement bit_numbering='dbc_motorola' requires byte_order='big'")
+            _validate_bit_placement(
+                self.bit_offset,
+                self.bit_length,
+                self.byte_order,
+                self.bit_numbering,
+            )
         else:
             raise TelemetryDefError(
                 "SignalPlacement requires either (offset, width) or (bit_offset, bit_length)"
@@ -105,7 +132,7 @@ class SignalDef:
     mux_value: int | None = None
     raw_name: str = ""
 
-    def decode(self, payload: bytes | bytearray | memoryview) -> Any:
+    def decode(self, payload: bytes | bytearray | memoryview) -> DecodedValue | _SkipSignalSentinel:
         if self.dlc_min is not None and len(payload) < self.dlc_min:
             return _SKIP_SIGNAL
         raw = self.placement.extract(payload)
@@ -154,7 +181,8 @@ class FrameDef:
             max_id = 0x1FFFFFFF if self.is_extended_id else 0x7FF
             if not (0 <= self.can_id <= max_id):
                 raise TelemetryDefError(
-                    f"FrameDef({self.frame_id!r}) can_id 0x{self.can_id:X} out of range 0..0x{max_id:X}"
+                    f"FrameDef({self.frame_id!r}) can_id 0x{self.can_id:X} "
+                    f"out of range 0..0x{max_id:X}"
                 )
 
     def resolved_can_id(self, base_can_id: int) -> int:
@@ -162,7 +190,8 @@ class FrameDef:
         max_id = 0x1FFFFFFF if self.is_extended_id else 0x7FF
         if not (0 <= cid <= max_id):
             raise TelemetryDefError(
-                f"FrameDef({self.frame_id!r}) resolved CAN ID 0x{cid:X} out of range 0..0x{max_id:X}"
+                f"FrameDef({self.frame_id!r}) resolved CAN ID 0x{cid:X} "
+                f"out of range 0..0x{max_id:X}"
             )
         return cid
 
@@ -197,7 +226,7 @@ class VariantRule:
     derived_overrides: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def matches(self, context: Mapping[str, Any] | None) -> bool:
-        if not context:
+        if context is None or not context:
             return False
         for field_name, allowed in self.match.items():
             raw = context.get(field_name)
@@ -333,6 +362,7 @@ def compute_wire_crc16(tdef: TelemetryDef) -> int:
 
 
 __all__ = [
+    "TELEMETRY_DEF_SCHEMA",
     "ControlSpec",
     "DerivedChannelDef",
     "FrameDef",
@@ -340,7 +370,6 @@ __all__ = [
     "PollSignalDef",
     "SignalDef",
     "SignalPlacement",
-    "TELEMETRY_DEF_SCHEMA",
     "TelemetryDef",
     "TelemetryDefError",
     "VariantRule",

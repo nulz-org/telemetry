@@ -5,6 +5,7 @@ from __future__ import annotations
 from nulz_telemetry.decoder import TelemetryFrameDecoder
 from nulz_telemetry.loader import load_telemetry_def, resolve_variant
 from nulz_telemetry.model import (
+    TELEMETRY_DEF_SCHEMA,
     ControlSpec,
     DerivedChannelDef,
     FrameDef,
@@ -12,7 +13,6 @@ from nulz_telemetry.model import (
     PollSignalDef,
     SignalDef,
     SignalPlacement,
-    TELEMETRY_DEF_SCHEMA,
     TelemetryDef,
     TelemetryDefError,
     VariantRule,
@@ -22,6 +22,7 @@ from nulz_telemetry.model import (
 )
 
 __all__ = [
+    "TELEMETRY_DEF_SCHEMA",
     "ControlSpec",
     "DerivedChannelDef",
     "FrameDef",
@@ -29,7 +30,6 @@ __all__ = [
     "PollSignalDef",
     "SignalDef",
     "SignalPlacement",
-    "TELEMETRY_DEF_SCHEMA",
     "TelemetryDef",
     "TelemetryDefError",
     "TelemetryFrameDecoder",

@@ -6,19 +6,20 @@ for flat ``nulz_telemetry.codecs`` compatibility.
 
 from __future__ import annotations
 
-from bisect import bisect_right
-from dataclasses import dataclass, field
 import math
 import re
-from typing import Any, Callable, Literal, Mapping, Sequence
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from nulz_telemetry.bits import BitNumbering, ByteOrder, extract_bits
 from nulz_telemetry.channels import (
+    RESERVED_FORMULA_IDENTIFIERS,
+    STANDARD_SEMANTICS,
     ChannelDef,
     ChannelKind,
     ChannelLookup,
-    RESERVED_FORMULA_IDENTIFIERS,
-    STANDARD_SEMANTICS,
     channel_def_from_dict,
     parse_numeric,
     sanitize_alias,
@@ -26,6 +27,19 @@ from nulz_telemetry.channels import (
 from nulz_telemetry.scale_expr import compile_raw_expr, evaluate_scale_expression
 
 _SAFE_ENUM_DEFAULT_RE = re.compile(r"\{raw(?::(0?[1-9]|1[0-6])?([dxX]))?\}")
+_MIN_LUT_POINTS = 2
+_MAX_BIT_INDEX = 64
+_VALID_RANGE_LENGTH = 2
+
+DecodedValue = float | int | str | None
+
+
+def _coerce_int(value: object) -> int:
+    if isinstance(value, str):
+        return int(value, 0)
+    if isinstance(value, (int, float)):
+        return int(value)
+    raise TypeError(f"expected int or numeric string, got {type(value).__name__}")
 
 
 def _format_enum_default(template: str, raw: int) -> str:
@@ -48,9 +62,7 @@ def _check_raw_guards(
 ) -> bool:
     if raw in invalid_raw:
         return False
-    if valid_range is not None and not (valid_range[0] <= raw <= valid_range[1]):
-        return False
-    return True
+    return valid_range is None or valid_range[0] <= raw <= valid_range[1]
 
 
 @dataclass(frozen=True)
@@ -110,7 +122,7 @@ class Lut1DCodec:
     _ys: tuple[float, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if len(self.points) < 2:
+        if len(self.points) < _MIN_LUT_POINTS:
             raise ValueError("Lut1DCodec requires at least 2 (raw, value) points")
         if self.valid_range is not None and self.valid_range[0] > self.valid_range[1]:
             raise ValueError("Lut1DCodec valid_range min must be <= max")
@@ -188,7 +200,7 @@ class BitmaskCodec:
     def __post_init__(self) -> None:
         ordered = tuple(sorted(((int(b), str(lbl)) for b, lbl in self.bits), key=lambda kv: kv[0]))
         for bit, _ in ordered:
-            if not (0 <= bit < 64):
+            if not (0 <= bit < _MAX_BIT_INDEX):
                 raise ValueError(f"BitmaskCodec bit index {bit} out of range 0..63")
         object.__setattr__(self, "bits", ordered)
 
@@ -197,7 +209,11 @@ class BitmaskCodec:
             return None
         if raw == 0:
             return self.zero_label
-        if self.all_mask is not None and self.all_label is not None and (raw & self.all_mask) == self.all_mask:
+        if (
+            self.all_mask is not None
+            and self.all_label is not None
+            and (raw & self.all_mask) == self.all_mask
+        ):
             extra = [
                 label
                 for bit, label in self.bits
@@ -221,11 +237,11 @@ class PackedCodec:
     kind: Literal["packed"] = "packed"
 
     def __post_init__(self) -> None:
-        if not (0 <= self.low <= self.high < 64):
+        if not (0 <= self.low <= self.high < _MAX_BIT_INDEX):
             raise ValueError(f"PackedCodec invalid bit range {self.low}..{self.high}")
         ordered = tuple(sorted(((int(b), str(lbl)) for b, lbl in self.bits), key=lambda kv: kv[0]))
         for bit, _ in ordered:
-            if not (0 <= bit < 64):
+            if not (0 <= bit < _MAX_BIT_INDEX):
                 raise ValueError(f"PackedCodec bit index {bit} out of range 0..63")
             if self.low <= bit <= self.high:
                 raise ValueError(f"PackedCodec bit {bit} overlaps field {self.low}..{self.high}")
@@ -251,156 +267,215 @@ class PackedCodec:
 ValueCodec = LinearCodec | ExprCodec | Lut1DCodec | EnumCodec | BitmaskCodec | PackedCodec
 
 
-def _parse_int_set(raw: Any) -> frozenset[int]:
+def _parse_int_set(raw: object) -> frozenset[int]:
     if not raw:
         return frozenset()
-    return frozenset(int(item, 0) if isinstance(item, str) else int(item) for item in raw)
+    if not isinstance(raw, Iterable) or isinstance(raw, (str, bytes)):
+        raise TypeError(f"invalid_raw must be an iterable of ints, got {type(raw).__name__}")
+    return frozenset(_coerce_int(item) for item in raw)
 
 
-def _parse_valid_range(raw: Any) -> tuple[int, int] | None:
+def _parse_valid_range(raw: object) -> tuple[int, int] | None:
     if raw is None:
         return None
-    if not isinstance(raw, Sequence) or len(raw) != 2:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        raise TypeError("valid_range must be a 2-element [min, max] sequence")
+    if len(raw) != _VALID_RANGE_LENGTH:
         raise ValueError("valid_range must be a 2-element [min, max] sequence")
-    lo = int(raw[0], 0) if isinstance(raw[0], str) else int(raw[0])
-    hi = int(raw[1], 0) if isinstance(raw[1], str) else int(raw[1])
-    return (lo, hi)
+    return (_coerce_int(raw[0]), _coerce_int(raw[1]))
 
 
-def _parse_int_label_pairs(raw: Any, *, key_field: str) -> tuple[tuple[int, str], ...]:
+def _parse_int_label_pairs(raw: object, *, key_field: str) -> tuple[tuple[int, str], ...]:
     """Accept both mapping ``{"8": "P"}`` and list-of-dicts ``[{"value": 8, "name": "P"}]``."""
     pairs: list[tuple[int, str]] = []
     if isinstance(raw, Mapping):
         for k, v in raw.items():
-            pairs.append((int(k, 0) if isinstance(k, str) else int(k), str(v)))
+            pairs.append((_coerce_int(k), str(v)))
     elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
         for item in raw:
             if not isinstance(item, Mapping):
-                raise ValueError(f"expected mapping item in {key_field} list")
-            num = item[key_field]
-            pairs.append((int(num, 0) if isinstance(num, str) else int(num), str(item["name"])))
+                raise TypeError(f"expected mapping item in {key_field} list")
+            pairs.append((_coerce_int(item[key_field]), str(item["name"])))
     else:
-        raise ValueError(f"unsupported {key_field} table representation: {type(raw).__name__}")
+        raise TypeError(f"unsupported {key_field} table representation: {type(raw).__name__}")
     return tuple(sorted(pairs, key=lambda kv: kv[0]))
+
+
+def _build_linear_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    valid_range: tuple[int, int] | None,
+) -> LinearCodec:
+    return LinearCodec(
+        factor=float(data.get("factor", 1.0)),
+        offset=float(data.get("offset", 0.0)),
+        invalid_raw=invalid_raw,
+        valid_range=valid_range,
+    )
+
+
+def _build_expr_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    valid_range: tuple[int, int] | None,
+) -> ExprCodec:
+    return ExprCodec(expr=str(data["expr"]), invalid_raw=invalid_raw, valid_range=valid_range)
+
+
+def _build_lut1d_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    valid_range: tuple[int, int] | None,
+) -> Lut1DCodec:
+    raw_pts = data.get("points")
+    if not isinstance(raw_pts, Sequence):
+        raise TypeError("Lut1DCodec requires 'points' sequence")
+    pts = tuple((float(p[0]), float(p[1])) for p in raw_pts)
+    return Lut1DCodec(
+        points=pts,
+        clamp=bool(data.get("clamp", True)),
+        invalid_raw=invalid_raw,
+        valid_range=valid_range,
+    )
+
+
+def _build_enum_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    _valid_range: tuple[int, int] | None,
+) -> EnumCodec:
+    pairs = _parse_int_label_pairs(data.get("values", {}), key_field="value")
+    default = data.get("default")
+    return EnumCodec(
+        values=pairs,
+        default=None if default is None else str(default),
+        invalid_raw=invalid_raw,
+    )
+
+
+def _build_bitmask_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    _valid_range: tuple[int, int] | None,
+) -> BitmaskCodec:
+    pairs = _parse_int_label_pairs(data.get("bits", {}), key_field="bit")
+    all_mask_raw = data.get("all_mask")
+    all_mask = None if all_mask_raw is None else _coerce_int(all_mask_raw)
+    all_label = data.get("all_label")
+    return BitmaskCodec(
+        bits=pairs,
+        zero_label=str(data.get("zero_label", "NONE")),
+        all_mask=all_mask,
+        all_label=None if all_label is None else str(all_label),
+        separator=str(data.get("separator", " | ")),
+        invalid_raw=invalid_raw,
+    )
+
+
+def _build_packed_codec(
+    data: Mapping[str, Any],
+    invalid_raw: frozenset[int],
+    _valid_range: tuple[int, int] | None,
+) -> PackedCodec:
+    fld = data.get("field")
+    if not isinstance(fld, Mapping):
+        raise TypeError("PackedCodec requires 'field' mapping")
+    sub_codec = codec_from_dict(fld.get("codec"))
+    bits = _parse_int_label_pairs(data.get("bits", ()), key_field="bit")
+    return PackedCodec(
+        low=int(fld["low"]),
+        high=int(fld["high"]),
+        field_codec=sub_codec,
+        bits=bits,
+        separator=str(data.get("separator", " | ")),
+        invalid_raw=invalid_raw,
+    )
+
+
+_CODEC_BUILDERS: dict[
+    str,
+    Callable[[Mapping[str, Any], frozenset[int], tuple[int, int] | None], ValueCodec],
+] = {
+    "linear": _build_linear_codec,
+    "expr": _build_expr_codec,
+    "lut_1d": _build_lut1d_codec,
+    "enum": _build_enum_codec,
+    "bitmask": _build_bitmask_codec,
+    "packed": _build_packed_codec,
+}
 
 
 def codec_from_dict(data: Mapping[str, Any] | None) -> ValueCodec:
     """Build a ``ValueCodec`` from a JSON/TOML dictionary."""
-    if not data:
+    if data is None or not data:
         return LinearCodec()
     kind = str(data.get("kind") or "linear").strip().lower()
+    builder = _CODEC_BUILDERS.get(kind)
+    if builder is None:
+        raise ValueError(f"unsupported ValueCodec kind: {kind!r}")
     invalid_raw = _parse_int_set(data.get("invalid_raw"))
     valid_range = _parse_valid_range(data.get("valid_range"))
+    return builder(data, invalid_raw, valid_range)
 
-    if kind == "linear":
-        return LinearCodec(
-            factor=float(data.get("factor", 1.0)),
-            offset=float(data.get("offset", 0.0)),
-            invalid_raw=invalid_raw,
-            valid_range=valid_range,
-        )
-    if kind == "expr":
-        return ExprCodec(expr=str(data["expr"]), invalid_raw=invalid_raw, valid_range=valid_range)
-    if kind == "lut_1d":
-        raw_pts = data.get("points")
-        if not isinstance(raw_pts, Sequence):
-            raise ValueError("Lut1DCodec requires 'points' sequence")
-        pts = tuple((float(p[0]), float(p[1])) for p in raw_pts)
-        return Lut1DCodec(
-            points=pts,
-            clamp=bool(data.get("clamp", True)),
-            invalid_raw=invalid_raw,
-            valid_range=valid_range,
-        )
-    if kind == "enum":
-        pairs = _parse_int_label_pairs(data.get("values", {}), key_field="value")
-        default = data.get("default")
-        return EnumCodec(
-            values=pairs,
-            default=None if default is None else str(default),
-            invalid_raw=invalid_raw,
-        )
-    if kind == "bitmask":
-        pairs = _parse_int_label_pairs(data.get("bits", {}), key_field="bit")
-        all_mask_raw = data.get("all_mask")
-        all_mask = (
-            None
-            if all_mask_raw is None
-            else (int(all_mask_raw, 0) if isinstance(all_mask_raw, str) else int(all_mask_raw))
-        )
-        all_label = data.get("all_label")
-        return BitmaskCodec(
-            bits=pairs,
-            zero_label=str(data.get("zero_label", "NONE")),
-            all_mask=all_mask,
-            all_label=None if all_label is None else str(all_label),
-            separator=str(data.get("separator", " | ")),
-            invalid_raw=invalid_raw,
-        )
-    if kind == "packed":
-        fld = data.get("field")
-        if not isinstance(fld, Mapping):
-            raise ValueError("PackedCodec requires 'field' mapping")
-        sub_codec = codec_from_dict(fld.get("codec"))
-        bits = _parse_int_label_pairs(data.get("bits", ()), key_field="bit")
-        return PackedCodec(
-            low=int(fld["low"]),
-            high=int(fld["high"]),
-            field_codec=sub_codec,
-            bits=bits,
-            separator=str(data.get("separator", " | ")),
-            invalid_raw=invalid_raw,
-        )
-    raise ValueError(f"unsupported ValueCodec kind: {kind!r}")
+
+def _bitmask_to_dict(codec: BitmaskCodec, out: dict[str, Any]) -> None:
+    out["bits"] = {str(b): lbl for b, lbl in codec.bits}
+    if codec.zero_label != "NONE":
+        out["zero_label"] = codec.zero_label
+    if codec.all_mask is not None:
+        out["all_mask"] = codec.all_mask
+    if codec.all_label is not None:
+        out["all_label"] = codec.all_label
+    if codec.separator != " | ":
+        out["separator"] = codec.separator
+
+
+def _packed_to_dict(codec: PackedCodec, out: dict[str, Any]) -> None:
+    out["field"] = {
+        "low": codec.low,
+        "high": codec.high,
+        "codec": codec_to_dict(codec.field_codec),
+    }
+    out["bits"] = {str(b): lbl for b, lbl in codec.bits}
+    if codec.separator != " | ":
+        out["separator"] = codec.separator
+
+
+def _numeric_to_dict(codec: LinearCodec | ExprCodec | Lut1DCodec, out: dict[str, Any]) -> None:
+    if isinstance(codec, LinearCodec):
+        out["factor"] = codec.factor
+        out["offset"] = codec.offset
+    elif isinstance(codec, ExprCodec):
+        out["expr"] = codec.expr
+    else:
+        out["points"] = [[x, y] for x, y in codec.points]
+        if not codec.clamp:
+            out["clamp"] = False
+    if codec.valid_range is not None:
+        out["valid_range"] = [codec.valid_range[0], codec.valid_range[1]]
 
 
 def codec_to_dict(codec: ValueCodec) -> dict[str, Any]:
     """Serialize a ``ValueCodec`` back to a JSON/TOML-compatible dictionary."""
     out: dict[str, Any] = {"kind": codec.kind}
-    if isinstance(codec, LinearCodec):
-        out["factor"] = codec.factor
-        out["offset"] = codec.offset
-        if codec.valid_range is not None:
-            out["valid_range"] = [codec.valid_range[0], codec.valid_range[1]]
-    elif isinstance(codec, ExprCodec):
-        out["expr"] = codec.expr
-        if codec.valid_range is not None:
-            out["valid_range"] = [codec.valid_range[0], codec.valid_range[1]]
-    elif isinstance(codec, Lut1DCodec):
-        out["points"] = [[x, y] for x, y in codec.points]
-        if not codec.clamp:
-            out["clamp"] = False
-        if codec.valid_range is not None:
-            out["valid_range"] = [codec.valid_range[0], codec.valid_range[1]]
+    if isinstance(codec, (LinearCodec, ExprCodec, Lut1DCodec)):
+        _numeric_to_dict(codec, out)
     elif isinstance(codec, EnumCodec):
         out["values"] = {str(k): v for k, v in codec.values}
         if codec.default is not None:
             out["default"] = codec.default
     elif isinstance(codec, BitmaskCodec):
-        out["bits"] = {str(b): lbl for b, lbl in codec.bits}
-        if codec.zero_label != "NONE":
-            out["zero_label"] = codec.zero_label
-        if codec.all_mask is not None:
-            out["all_mask"] = codec.all_mask
-        if codec.all_label is not None:
-            out["all_label"] = codec.all_label
-        if codec.separator != " | ":
-            out["separator"] = codec.separator
-    elif isinstance(codec, PackedCodec):
-        out["field"] = {
-            "low": codec.low,
-            "high": codec.high,
-            "codec": codec_to_dict(codec.field_codec),
-        }
-        out["bits"] = {str(b): lbl for b, lbl in codec.bits}
-        if codec.separator != " | ":
-            out["separator"] = codec.separator
+        _bitmask_to_dict(codec, out)
+    else:
+        _packed_to_dict(codec, out)
     if codec.invalid_raw:
         out["invalid_raw"] = sorted(codec.invalid_raw)
     return out
 
 
 __all__ = [
+    "RESERVED_FORMULA_IDENTIFIERS",
+    "STANDARD_SEMANTICS",
     "BitNumbering",
     "BitmaskCodec",
     "ByteOrder",
@@ -412,8 +487,6 @@ __all__ = [
     "LinearCodec",
     "Lut1DCodec",
     "PackedCodec",
-    "RESERVED_FORMULA_IDENTIFIERS",
-    "STANDARD_SEMANTICS",
     "ValueCodec",
     "channel_def_from_dict",
     "codec_from_dict",
