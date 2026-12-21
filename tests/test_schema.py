@@ -509,6 +509,35 @@ class TelemetrySchemaAndDecoderTest(unittest.TestCase):
         self.assertEqual(ch.unit, "bar")
         self.assertEqual(ch.digits, 3)
 
+        # Non-sequence top-level collections must fail validation instead of silently disappearing
+        with self.assertRaises(TelemetryDefError):
+            load_telemetry_def(
+                {
+                    "schema": TELEMETRY_DEF_SCHEMA,
+                    "id": "bad.frames",
+                    "frames": {"id": "f0", "can_id": "0x100", "signals": []},
+                }
+            )
+        with self.assertRaises(TelemetryDefError):
+            load_telemetry_def(
+                {
+                    "schema": TELEMETRY_DEF_SCHEMA,
+                    "id": "bad.derived",
+                    "frames": [],
+                    "derived": "not-a-list",
+                }
+            )
+
+        # timestamp=None remains supported when derived channels are present
+        out_no_ts = dec.decode_frame(
+            0x100,
+            (100).to_bytes(2, "big") + (1470).to_bytes(2, "big") + (100).to_bytes(2, "big"),
+            timestamp=None,
+        )
+        assert out_no_ts is not None
+        self.assertAlmostEqual(out_no_ts["target_afr"], 14.7, places=5)
+        self.assertIsNone(out_no_ts["dvss"])
+
 
 if __name__ == "__main__":
     unittest.main()

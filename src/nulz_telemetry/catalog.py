@@ -251,7 +251,7 @@ def dynamic_binding_from_dict(
 ) -> DynamicBinding:
     """Parse a ``DynamicBinding`` from a JSON/TOML dictionary."""
     if not isinstance(data, Mapping):
-        raise TypeError("dynamic binding must be a mapping")
+        raise ValueError("dynamic binding must be a mapping")
     if "kind" not in data or "address" not in data:
         raise ValueError("dynamic binding requires 'kind' and 'address'")
     return DynamicBinding(
@@ -282,13 +282,13 @@ def _load_catalog_doc(source: Mapping[str, Any] | Path | str) -> Mapping[str, An
 
 def _parse_catalog_signal(entry: object) -> DynamicSignalDef:
     if not isinstance(entry, Mapping):
-        raise TypeError("each dynamic catalog signal entry must be a mapping")
+        raise ValueError("each dynamic catalog signal entry must be a mapping")
     channel_raw = entry.get("channel")
     if not isinstance(channel_raw, Mapping):
-        raise TypeError("dynamic catalog signal entry requires 'channel' mapping")
+        raise ValueError("dynamic catalog signal entry requires 'channel' mapping")
     binding_raw = entry.get("binding")
     if not isinstance(binding_raw, Mapping):
-        raise TypeError("dynamic catalog signal entry requires 'binding' mapping")
+        raise ValueError("dynamic catalog signal entry requires 'binding' mapping")
     ch = channel_def_from_dict(channel_raw)
     codec = codec_from_dict(entry.get("codec"))
     try:
@@ -307,7 +307,7 @@ def _parse_catalog_signal(entry: object) -> DynamicSignalDef:
 
 def _parse_catalog_preset(p_raw: object) -> DynamicWatchPreset:
     if not isinstance(p_raw, Mapping):
-        raise TypeError("each dynamic catalog preset entry must be a mapping")
+        raise ValueError("each dynamic catalog preset entry must be a mapping")
     if "preset_id" not in p_raw:
         raise ValueError("dynamic catalog preset entry requires 'preset_id'")
     return DynamicWatchPreset(

@@ -99,6 +99,9 @@ class DynamicWatchLayer2Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack_dynamic_groups([bad_sig], caps)
 
+        class _DummyConn:
+            pass
+
         class _DummyProvider:
             provider_id = "test.watch"
             display_name = "Test Watch"
@@ -112,13 +115,13 @@ class DynamicWatchLayer2Test(unittest.TestCase):
             def plan(self, signals, *, divider: int = 1) -> DynamicWatchPlan:
                 return pack_dynamic_groups(signals, caps, divider=divider)
 
-            def apply(self, connection, plan: DynamicWatchPlan) -> DynamicWatchStatus:
+            def apply(self, connection: _DummyConn, plan: DynamicWatchPlan) -> DynamicWatchStatus:
                 del connection
                 return DynamicWatchStatus(
                     active=True, generation=plan.generation, group_count=len(plan.groups)
                 )
 
-            def clear(self, connection) -> DynamicWatchStatus:
+            def clear(self, connection: _DummyConn) -> DynamicWatchStatus:
                 del connection
                 return DynamicWatchStatus(active=False)
 
@@ -144,6 +147,10 @@ class DynamicWatchLayer2Test(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             pack_dynamic_groups([sig], DynamicWatchCapabilities(allowed_dividers=()), divider=0)
+        with self.assertRaises(ValueError):
+            load_dynamic_catalog({"signals": ["not-a-mapping"]})
+        with self.assertRaises(ValueError):
+            load_dynamic_catalog({"presets": ["not-a-mapping"]})
 
 
 if __name__ == "__main__":

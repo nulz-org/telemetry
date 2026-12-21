@@ -152,9 +152,9 @@ class TelemetryFrameDecoder:
                 self._reported_crc16,
             ) == self._expected_identity
 
-    def _evaluate_derived(self, decoded: dict[str, Any], timestamp: float) -> None:
-        ts_raw = float(timestamp)
-        ts = ts_raw if math.isfinite(ts_raw) else None
+    def _evaluate_derived(self, decoded: dict[str, Any], timestamp: float | None) -> None:
+        ts_raw = float(timestamp) if timestamp is not None else None
+        ts = ts_raw if (ts_raw is not None and math.isfinite(ts_raw)) else None
         derived_vals = self._derived_engine.evaluate_all(
             self._latest_values,
             timestamp=ts,
@@ -175,7 +175,7 @@ class TelemetryFrameDecoder:
         data: bytes,
         *,
         is_extended_id: bool = False,
-        timestamp: float = 0.0,
+        timestamp: float | None = 0.0,
     ) -> Mapping[str, Any] | None:
         frames = self._frames_by_id.get((can_id, bool(is_extended_id)))
         if frames is None or not frames:

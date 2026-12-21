@@ -23,7 +23,7 @@ class _ResolvedCatalog(Protocol):
 
 @runtime_checkable
 class _CatalogWithExtra(Protocol):
-    def with_extra(self, extra: Iterable[Any]) -> _ResolvedCatalog: ...
+    def with_extra(self, extra: Iterable[Any], /) -> _ResolvedCatalog: ...
 
 
 @runtime_checkable

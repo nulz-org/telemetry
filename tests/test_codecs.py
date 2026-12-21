@@ -72,6 +72,49 @@ class BitExtractionAndCodecTest(unittest.TestCase):
         self.assertIsNone(
             extract_bits(payload[:4], bit_offset=32, bit_length=8, bit_numbering="msb0")
         )
+        mv = memoryview(payload)
+        self.assertEqual(extract_bits(mv, offset=0, width=2, byte_order="big"), 5600)
+        self.assertEqual(
+            extract_bits(mv, bit_offset=16, bit_length=12, byte_order="big", bit_numbering="msb0"),
+            0x123,
+        )
+        self.assertEqual(
+            extract_bits(
+                memoryview(s16),
+                bit_offset=0,
+                bit_length=16,
+                byte_order="little",
+                bit_numbering="lsb0",
+                signed=True,
+            ),
+            -125,
+        )
+        self.assertEqual(
+            extract_bits(
+                memoryview(mot),
+                bit_offset=7,
+                bit_length=16,
+                byte_order="big",
+                bit_numbering="dbc_motorola",
+                signed=True,
+            ),
+            -150,
+        )
+        self.assertIsNone(
+            extract_bits(
+                memoryview(mot[:1]),
+                bit_offset=7,
+                bit_length=16,
+                byte_order="big",
+                bit_numbering="dbc_motorola",
+            )
+        )
+        with self.assertRaises(ValueError):
+            codec_from_dict({"kind": "lut_1d", "points": "not-a-sequence"})
+        with self.assertRaises(ValueError):
+            codec_from_dict({"kind": "packed", "field": "not-a-mapping"})
+        with self.assertRaises(ValueError):
+            codec_from_dict({"kind": "linear", "valid_range": "12"})
 
     def test_all_value_codecs_and_roundtrip_serialization(self) -> None:
         lin = LinearCodec(

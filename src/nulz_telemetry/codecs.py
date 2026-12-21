@@ -271,16 +271,18 @@ def _parse_int_set(raw: object) -> frozenset[int]:
     if not raw:
         return frozenset()
     if not isinstance(raw, Iterable) or isinstance(raw, (str, bytes)):
-        raise TypeError(f"invalid_raw must be an iterable of ints, got {type(raw).__name__}")
+        raise ValueError(f"invalid_raw must be an iterable of ints, got {type(raw).__name__}")
     return frozenset(_coerce_int(item) for item in raw)
 
 
 def _parse_valid_range(raw: object) -> tuple[int, int] | None:
     if raw is None:
         return None
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        raise TypeError("valid_range must be a 2-element [min, max] sequence")
-    if len(raw) != _VALID_RANGE_LENGTH:
+    if (
+        not isinstance(raw, Sequence)
+        or isinstance(raw, (str, bytes))
+        or len(raw) != _VALID_RANGE_LENGTH
+    ):
         raise ValueError("valid_range must be a 2-element [min, max] sequence")
     return (_coerce_int(raw[0]), _coerce_int(raw[1]))
 
@@ -294,10 +296,10 @@ def _parse_int_label_pairs(raw: object, *, key_field: str) -> tuple[tuple[int, s
     elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
         for item in raw:
             if not isinstance(item, Mapping):
-                raise TypeError(f"expected mapping item in {key_field} list")
+                raise ValueError(f"expected mapping item in {key_field} list")
             pairs.append((_coerce_int(item[key_field]), str(item["name"])))
     else:
-        raise TypeError(f"unsupported {key_field} table representation: {type(raw).__name__}")
+        raise ValueError(f"unsupported {key_field} table representation: {type(raw).__name__}")
     return tuple(sorted(pairs, key=lambda kv: kv[0]))
 
 
@@ -328,8 +330,8 @@ def _build_lut1d_codec(
     valid_range: tuple[int, int] | None,
 ) -> Lut1DCodec:
     raw_pts = data.get("points")
-    if not isinstance(raw_pts, Sequence):
-        raise TypeError("Lut1DCodec requires 'points' sequence")
+    if not isinstance(raw_pts, Sequence) or isinstance(raw_pts, (str, bytes)):
+        raise ValueError("Lut1DCodec requires 'points' sequence")
     pts = tuple((float(p[0]), float(p[1])) for p in raw_pts)
     return Lut1DCodec(
         points=pts,
@@ -379,7 +381,7 @@ def _build_packed_codec(
 ) -> PackedCodec:
     fld = data.get("field")
     if not isinstance(fld, Mapping):
-        raise TypeError("PackedCodec requires 'field' mapping")
+        raise ValueError("PackedCodec requires 'field' mapping")
     sub_codec = codec_from_dict(fld.get("codec"))
     bits = _parse_int_label_pairs(data.get("bits", ()), key_field="bit")
     return PackedCodec(
