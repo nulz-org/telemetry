@@ -1136,6 +1136,17 @@ class DerivedEngine:
         return evaluated
 
 
+def eval_compiled_vector(
+    compiled: CompiledFormula,
+    cols_by_key: Mapping[str, Sequence[float]],
+    length: int,
+) -> array | None:
+    """Fast vectorized evaluation for pure arithmetic compiled formulas, or None."""
+    if compiled.is_stateful:
+        return None
+    return _eval_vec_ast(compiled.tree, compiled.bindings, cols_by_key, length)
+
+
 __all__ = [
     "CompiledFormula",
     "DerivedEngine",
@@ -1147,12 +1158,8 @@ __all__ = [
     "MAX_POWER_EXPONENT",
     "MAX_STATEFUL_HISTORY",
     "StatefulEvalContext",
-    "_build_fast_evaluator",
-    "_check_ast_and_bind",
-    "_eval_node",
-    "_eval_vec_ast",
-    "_preprocess_formula",
     "compile_formula",
     "detect_cycle",
+    "eval_compiled_vector",
     "evaluate_compiled",
 ]

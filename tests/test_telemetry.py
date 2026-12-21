@@ -551,6 +551,76 @@ class DynamicWatchLayer2Test(unittest.TestCase):
         self.assertEqual(eng.errors, {})
         self.assertEqual(eng.evaluate_all({"a": 2.0, "b": 3.0}), {"c": 5.0})
 
+    def test_adversarial_hardening_guards(self) -> None:
+        # EnumCodec blocks Python format-string traversal and DoS widths
+        enum_safe = EnumCodec(values=(), default="{raw.__class__.__mro__} / {raw:9999999d} / 0x{raw:02X}")
+        self.assertEqual(
+            enum_safe.decode(0x2A),
+            "{raw.__class__.__mro__} / {raw:9999999d} / 0x2A",
+        )
+
+        # Lut1DCodec rejects inverted valid_range
+        with self.assertRaises(ValueError):
+            Lut1DCodec(points=((0.0, 0.0), (10.0, 10.0)), valid_range=(10, 5))
+
+        # BitmaskCodec preserves active bits outside all_mask
+        mask = BitmaskCodec(
+            bits=((0, "CYL1"), (1, "CYL2"), (6, "EXTRA")),
+            all_mask=0x03,
+            all_label="all",
+        )
+        self.assertEqual(mask.decode(0x03), "all")
+        self.assertEqual(mask.decode(0x43), "all | EXTRA")
+
+        # FrameDef rejects both can_id and can_id_offset; decoder rejects overflowed CAN ID
+        with self.assertRaises(TelemetryDefError):
+            load_telemetry_def(
+                {
+                    "schema": TELEMETRY_DEF_SCHEMA,
+                    "id": "ambiguous.frame",
+                    "frames": [{"id": "f0", "can_id": "0x100", "can_id_offset": 0, "signals": []}],
+                }
+            )
+        tdef_off = load_telemetry_def(
+            {
+                "schema": TELEMETRY_DEF_SCHEMA,
+                "id": "offset.frame",
+                "frames": [{"id": "f0", "can_id_offset": 8, "signals": [{"key": "a", "offset": 0, "width": 1}]}],
+            }
+        )
+        with self.assertRaises(TelemetryDefError):
+            TelemetryFrameDecoder(tdef_off, base_can_id=0x7FC)
+
+        # Unknown variant override key rejected eagerly (prevents silent typos)
+        with self.assertRaises(TelemetryDefError):
+            load_telemetry_def(
+                {
+                    "schema": TELEMETRY_DEF_SCHEMA,
+                    "id": "variant.typo",
+                    "frames": [{"id": "f0", "can_id": "0x180", "signals": [{"key": "rpm", "offset": 0, "width": 2}]}],
+                    "variants": [
+                        {
+                            "id": "v_typo",
+                            "match": {"ecu_family": ["a"]},
+                            "overrides": {"signals": {"engine_rpm": {"codec": {"kind": "linear", "factor": 1.0}}}},
+                        }
+                    ],
+                }
+            )
+
+        # DynamicWatchCapabilities / pack_dynamic_groups reject zero divider and negative addresses
+        with self.assertRaises(ValueError):
+            DynamicBinding(kind="ram", address=-4, width=2)
+        with self.assertRaises(ValueError):
+            DynamicWatchCapabilities(max_groups=0)
+        sig = DynamicSignalDef(
+            channel=ChannelDef(key="x", label="X"),
+            codec=LinearCodec(),
+            binding=DynamicBinding(kind="ram", address=0xFFFF0000, width=2),
+        )
+        with self.assertRaises(ValueError):
+            pack_dynamic_groups([sig], DynamicWatchCapabilities(allowed_dividers=()), divider=0)
+
 
 if __name__ == "__main__":
     unittest.main()

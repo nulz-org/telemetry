@@ -55,10 +55,29 @@ class DynamicBinding:
     def __post_init__(self) -> None:
         if self.kind not in ("ram", "did", "lid", "pid", "can_slot"):
             raise ValueError(f"unsupported DynamicBinding kind: {self.kind!r}")
+        if self.address < 0:
+            raise ValueError(f"DynamicBinding address must be >= 0, got {self.address}")
         if self.width <= 0 or self.width > 8:
             raise ValueError(f"DynamicBinding width must be in 1..8, got {self.width}")
         if self.offset < 0:
             raise ValueError(f"DynamicBinding offset must be >= 0, got {self.offset}")
+        if self.byte_order not in ("big", "little"):
+            raise ValueError(f"unsupported DynamicBinding byte_order: {self.byte_order!r}")
+        if (self.bit_offset is None) != (self.bit_length is None):
+            raise ValueError("DynamicBinding requires both bit_offset and bit_length when using bit extraction")
+        if self.bit_offset is not None and self.bit_length is not None:
+            if self.bit_offset < 0 or self.bit_length <= 0 or self.bit_length > 64:
+                raise ValueError(
+                    f"DynamicBinding invalid bit placement bit_offset={self.bit_offset} bit_length={self.bit_length}"
+                )
+            if self.bit_numbering == "msb0" and self.byte_order != "big":
+                raise ValueError("DynamicBinding bit_numbering='msb0' requires byte_order='big'")
+            if self.bit_numbering == "lsb0" and self.byte_order != "little":
+                raise ValueError("DynamicBinding bit_numbering='lsb0' requires byte_order='little'")
+            if self.bit_numbering == "dbc_motorola" and self.byte_order != "big":
+                raise ValueError("DynamicBinding bit_numbering='dbc_motorola' requires byte_order='big'")
+            if self.bit_numbering not in ("msb0", "lsb0", "dbc_motorola"):
+                raise ValueError(f"unsupported DynamicBinding bit_numbering: {self.bit_numbering!r}")
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -201,6 +220,18 @@ class DynamicWatchCapabilities:
     address_alignment_required: bool = True
     address_range: tuple[int, int] | None = None
 
+    def __post_init__(self) -> None:
+        if self.max_groups < 1:
+            raise ValueError(f"max_groups must be >= 1, got {self.max_groups}")
+        if self.max_bytes_per_group < 1:
+            raise ValueError(f"max_bytes_per_group must be >= 1, got {self.max_bytes_per_group}")
+        if self.max_slots_per_group is not None and self.max_slots_per_group < 1:
+            raise ValueError(f"max_slots_per_group must be >= 1, got {self.max_slots_per_group}")
+        if self.max_signals is not None and self.max_signals < 1:
+            raise ValueError(f"max_signals must be >= 1, got {self.max_signals}")
+        if self.address_range is not None and self.address_range[0] > self.address_range[1]:
+            raise ValueError("address_range min must be <= max")
+
 
 @dataclass(frozen=True)
 class DynamicWatchPlan:
@@ -243,6 +274,8 @@ def pack_dynamic_groups(
     items = tuple(signals)
     if not items:
         raise ValueError("at least one dynamic signal is required")
+    if divider <= 0:
+        raise ValueError(f"divider must be >= 1, got {divider}")
     if capabilities.allowed_dividers and divider not in capabilities.allowed_dividers:
         raise ValueError(
             f"divider {divider} is not in allowed dividers {capabilities.allowed_dividers}"
@@ -366,9 +399,15 @@ def load_dynamic_catalog(source: Mapping[str, Any] | Path | str) -> DynamicSigna
     for entry in doc.get("signals", ()):
         if not isinstance(entry, Mapping):
             raise ValueError("each dynamic catalog signal entry must be a mapping")
+        if "channel" not in entry or not isinstance(entry["channel"], Mapping):
+            raise ValueError("dynamic catalog signal entry requires 'channel' mapping")
+        if "binding" not in entry or not isinstance(entry["binding"], Mapping):
+            raise ValueError("dynamic catalog signal entry requires 'binding' mapping")
         ch = channel_def_from_dict(entry["channel"])
         codec = codec_from_dict(entry.get("codec"))
         b_raw = entry["binding"]
+        if "kind" not in b_raw or "address" not in b_raw:
+            raise ValueError(f"dynamic signal {ch.key!r}: binding requires 'kind' and 'address'")
         binding = DynamicBinding(
             kind=str(b_raw["kind"]).strip().lower(),  # type: ignore[arg-type]
             address=_parse_int(b_raw["address"]),
@@ -395,6 +434,8 @@ def load_dynamic_catalog(source: Mapping[str, Any] | Path | str) -> DynamicSigna
     for p_raw in doc.get("presets", ()):
         if not isinstance(p_raw, Mapping):
             raise ValueError("each dynamic catalog preset entry must be a mapping")
+        if "preset_id" not in p_raw:
+            raise ValueError("dynamic catalog preset entry requires 'preset_id'")
         presets.append(
             DynamicWatchPreset(
                 preset_id=str(p_raw["preset_id"]).strip(),

@@ -62,6 +62,7 @@ from nulz_telemetry.formulas import (
     StatefulEvalContext,
     compile_formula,
     detect_cycle,
+    eval_compiled_vector,
     evaluate_compiled,
 )
 from nulz_telemetry.schema import (
@@ -142,6 +143,7 @@ __all__ = [
     "crc16_ccitt_false",
     "decode_watch_group_payload",
     "detect_cycle",
+    "eval_compiled_vector",
     "evaluate_compiled",
     "evaluate_scale_expression",
     "extract_bits",

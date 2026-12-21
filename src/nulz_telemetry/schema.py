@@ -36,9 +36,12 @@ class TelemetryDefError(ValueError):
 
 
 def _parse_int(value: Any) -> int:
-    if isinstance(value, str):
-        return int(value.strip(), 0)
-    return int(value)
+    try:
+        if isinstance(value, str):
+            return int(value.strip(), 0)
+        return int(value)
+    except (ValueError, TypeError) as exc:
+        raise TelemetryDefError(f"invalid integer value: {value!r}") from exc
 
 
 def crc16_ccitt_false(data: bytes | bytearray | memoryview) -> int:
@@ -166,6 +169,14 @@ class FrameDef:
             raise TelemetryDefError(
                 f"FrameDef({self.frame_id!r}) requires either can_id or can_id_offset"
             )
+        if self.can_id is not None and self.can_id_offset is not None:
+            raise TelemetryDefError(
+                f"FrameDef({self.frame_id!r}) cannot specify both can_id and can_id_offset"
+            )
+        if self.can_id_offset is not None and self.can_id_offset < 0:
+            raise TelemetryDefError(
+                f"FrameDef({self.frame_id!r}) can_id_offset must be >= 0, got {self.can_id_offset}"
+            )
         if self.can_id is not None:
             max_id = 0x1FFFFFFF if self.is_extended_id else 0x7FF
             if not (0 <= self.can_id <= max_id):
@@ -174,9 +185,13 @@ class FrameDef:
                 )
 
     def resolved_can_id(self, base_can_id: int) -> int:
-        if self.can_id is not None:
-            return self.can_id
-        return base_can_id + int(self.can_id_offset or 0)
+        cid = self.can_id if self.can_id is not None else base_can_id + int(self.can_id_offset or 0)
+        max_id = 0x1FFFFFFF if self.is_extended_id else 0x7FF
+        if not (0 <= cid <= max_id):
+            raise TelemetryDefError(
+                f"FrameDef({self.frame_id!r}) resolved CAN ID 0x{cid:X} out of range 0..0x{max_id:X}"
+            )
+        return cid
 
 
 @dataclass(frozen=True)
@@ -330,6 +345,11 @@ def compute_wire_crc16(tdef: TelemetryDef) -> int:
                 }
             )
 
+    if not wire_frames:
+        raise TelemetryDefError(
+            f"wire_identity frame_group {wi.frame_group!r} matched no frames in {tdef.def_id!r}"
+        )
+
     canonical = {
         "protocol_version": int(wi.protocol_version),
         "frames": sorted(wire_frames, key=lambda r: r["frame"]),
@@ -389,15 +409,35 @@ def _validate_telemetry_def(tdef: TelemetryDef) -> None:
             raise TelemetryDefError(
                 f"invalid derived channel formula(s) in {tdef.def_id!r}: {details}"
             )
+    frame_signal_keys = {sig.key for frame in tdef.frames for sig in frame.signals}
+    for rule in tdef.variants:
+        unknown_sigs = sorted(set(rule.signal_overrides) - frame_signal_keys)
+        if unknown_sigs:
+            raise TelemetryDefError(
+                f"variant {rule.variant_id!r} references unknown signal key(s): {', '.join(unknown_sigs)}"
+            )
+        unknown_drvs = sorted(set(rule.derived_overrides) - seen_derived)
+        if unknown_drvs:
+            raise TelemetryDefError(
+                f"variant {rule.variant_id!r} references unknown derived key(s): {', '.join(unknown_drvs)}"
+            )
 
 
 def _apply_signal_override(sig: SignalDef, override: Mapping[str, Any]) -> SignalDef:
-    codec = codec_from_dict(override["codec"]) if "codec" in override else sig.codec
+    try:
+        codec = codec_from_dict(override["codec"]) if "codec" in override else sig.codec
+    except (KeyError, ValueError, TypeError) as exc:
+        raise TelemetryDefError(f"variant override for signal {sig.key!r}: invalid codec: {exc}") from exc
     channel = sig.channel
     if "channel" in override and isinstance(override["channel"], Mapping):
         merged = channel.to_dict()
         merged.update(override["channel"])
-        channel = channel_def_from_dict(merged, key=sig.key)
+        try:
+            channel = channel_def_from_dict(merged, key=sig.key)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise TelemetryDefError(
+                f"variant override for signal {sig.key!r}: invalid channel: {exc}"
+            ) from exc
     placement = sig.placement
     if any(
         k in override
@@ -527,7 +567,10 @@ def load_telemetry_def(source: Mapping[str, Any] | Path | str) -> TelemetryDef:
     if isinstance(ctrl_raw, Mapping):
         cmds: dict[str, bytes] = {}
         for name, hex_str in (ctrl_raw.get("commands") or {}).items():
-            cmds[str(name).strip().lower()] = bytes.fromhex(str(hex_str))
+            try:
+                cmds[str(name).strip().lower()] = bytes.fromhex(str(hex_str))
+            except ValueError as exc:
+                raise TelemetryDefError(f"control command {name!r} has invalid hex payload: {exc}") from exc
         opcodes: dict[str, int] = {}
         for name, code in (ctrl_raw.get("opcodes") or {}).items():
             opcodes[str(name).strip().lower()] = _parse_int(code)
@@ -708,9 +751,11 @@ class TelemetryFrameDecoder:
         self.decoder_id: str = resolved.def_id
         self.display_name: str = resolved.display_name or resolved.def_id
         self.priority: int = int(priority)
-        self.base_can_id: int = (
-            int(resolved.base_can_id if base_can_id is None else base_can_id) & 0x1FFFFFFF
-        )
+        self.base_can_id: int = int(resolved.base_can_id if base_can_id is None else base_can_id)
+        if self.base_can_id < 0 or self.base_can_id > 0x1FFFFFFF:
+            raise TelemetryDefError(
+                f"base_can_id 0x{self.base_can_id:X} out of range 0..0x1FFFFFFF"
+            )
 
         by_id: dict[tuple[int, bool], list[FrameDef]] = {}
         for f in resolved.frames:

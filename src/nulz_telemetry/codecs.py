@@ -683,6 +683,8 @@ class Lut1DCodec:
     def __post_init__(self) -> None:
         if len(self.points) < 2:
             raise ValueError("Lut1DCodec requires at least 2 (raw, value) points")
+        if self.valid_range is not None and self.valid_range[0] > self.valid_range[1]:
+            raise ValueError("Lut1DCodec valid_range min must be <= max")
         xs: list[float] = []
         ys: list[float] = []
         for rx, ry in self.points:
@@ -718,6 +720,22 @@ class Lut1DCodec:
         return y0 + t * (y1 - y0)
 
 
+_SAFE_ENUM_DEFAULT_RE = re.compile(r"\{raw(?::(0?[1-9]|1[0-6])?([dxX]))?\}")
+
+
+def _format_enum_default(template: str, raw: int) -> str:
+    """Safely expand ``{raw}`` / ``{raw:02X}`` placeholders without ``str.format``."""
+    if "{raw" not in template:
+        return template
+
+    def _sub(match: re.Match[str]) -> str:
+        width = match.group(1) or ""
+        conv = match.group(2) or "d"
+        return format(raw, f"{width}{conv}")
+
+    return _SAFE_ENUM_DEFAULT_RE.sub(_sub, template)
+
+
 @dataclass(frozen=True)
 class EnumCodec:
     """Discrete integer-to-label enumeration codec."""
@@ -738,12 +756,7 @@ class EnumCodec:
         if hit is not None:
             return hit
         if self.default is not None:
-            if "{raw" in self.default:
-                try:
-                    return self.default.format(raw=raw)
-                except Exception:
-                    return self.default
-            return self.default
+            return _format_enum_default(self.default, raw)
         return raw
 
 
@@ -772,7 +785,12 @@ class BitmaskCodec:
         if raw == 0:
             return self.zero_label
         if self.all_mask is not None and self.all_label is not None and (raw & self.all_mask) == self.all_mask:
-            return self.all_label
+            extra = [
+                label
+                for bit, label in self.bits
+                if not (self.all_mask & (1 << bit)) and (raw & (1 << bit))
+            ]
+            return self.separator.join([self.all_label, *extra]) if extra else self.all_label
         active = [label for bit, label in self.bits if raw & (1 << bit)]
         return self.separator.join(active) if active else self.zero_label
 
