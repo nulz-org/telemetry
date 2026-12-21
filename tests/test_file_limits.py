@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,9 @@ def _write_lines(path: Path, count: int) -> None:
     path.write_text("".join(f"x = {i}\n" for i in range(count)), encoding="utf-8")
 
 
+@unittest.skipUnless(
+    SCRIPT.is_file(), "scripts/check_file_limits.py is only present in a source checkout"
+)
 class FileLimitsScriptTest(unittest.TestCase):
     def test_enforces_prod_test_limits_and_excludes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,6 +78,35 @@ class FileLimitsScriptTest(unittest.TestCase):
             )
             self.assertEqual(bad_proc.returncode, 1)
             self.assertIn("bad.py: 6 lines exceeds prod limit of 5", bad_proc.stderr)
+
+    def test_git_discovery_respects_gitignore_and_untracked(self) -> None:
+        git_bin = shutil.which("git")
+        if git_bin is None:
+            self.skipTest("git is required for git discovery test")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run([git_bin, "init", "-q"], cwd=root, check=True)  # noqa: S603
+            _write_pyproject(root, max_lines=5, test_max_lines=10)
+            (root / ".gitignore").write_text("ignored/\n", encoding="utf-8")
+            _write_lines(root / "tracked_ok.py", 5)
+            _write_lines(root / "untracked_big.py", 6)
+            _write_lines(root / "ignored" / "huge.py", 50)
+            subprocess.run(  # noqa: S603
+                [git_bin, "add", "pyproject.toml", ".gitignore", "tracked_ok.py"],
+                cwd=root,
+                check=True,
+            )
+
+            proc = subprocess.run(  # noqa: S603
+                [sys.executable, str(SCRIPT), "--root", str(root)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("untracked_big.py: 6 lines exceeds prod limit of 5", proc.stderr)
+            self.assertNotIn("tracked_ok.py", proc.stderr)
+            self.assertNotIn("ignored/huge.py", proc.stderr)
 
 
 if __name__ == "__main__":

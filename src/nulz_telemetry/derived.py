@@ -23,12 +23,12 @@ class _ResolvedCatalog(Protocol):
 
 @runtime_checkable
 class _CatalogWithExtra(Protocol):
-    def with_extra(self, extra: Iterable[Any], /) -> _ResolvedCatalog: ...
+    def with_extra(self, extra: list[Any], /) -> _ResolvedCatalog: ...
 
 
 @runtime_checkable
 class _CatalogWithVirtuals(Protocol):
-    def with_virtuals(self, _virtuals: Iterable[Any], /) -> _ResolvedCatalog: ...
+    def with_virtuals(self, _virtuals: list[Any], /) -> _ResolvedCatalog: ...
 
 
 def _build_full_catalog(

@@ -24,9 +24,12 @@ lint:
 	$(UV) run vulture
 	$(UV) run python scripts/check_file_limits.py
 	$(UV) run actionlint -shellcheck shellcheck
-	@sh_files="$$(git ls-files --cached --others --exclude-standard '*.sh')"; \
-	if [ -n "$$sh_files" ]; then \
-		printf '%s\n' "$$sh_files" | xargs $(UV) run shellcheck; \
+	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		git ls-files --cached --others --exclude-standard -- '*.sh' | while IFS= read -r f; do \
+			if [ -f "$$f" ]; then \
+				$(UV) run shellcheck "$$f" || exit 1; \
+			fi; \
+		done; \
 	fi
 
 typecheck:
@@ -41,7 +44,9 @@ build:
 	rm -rf dist
 	$(UV) build
 	@set -eu; \
+	expected_version="$$($(UV) run --no-project python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text("utf-8"))["project"]["version"])')"; \
+	smoke_code='import os, nulz_telemetry as nt; expected = os.environ["EXPECTED_VERSION"]; assert nt.__version__ == expected, f"{nt.__version__} != {expected}"; assert hasattr(nt, "TelemetryFrameDecoder")'; \
 	for art in dist/*.whl dist/*.tar.gz; do \
-		$(UV) run --isolated --no-project --with "$$art" python -c \
-			'import nulz_telemetry as nt; assert nt.__version__; assert hasattr(nt, "TelemetryFrameDecoder")'; \
+		test -f "$$art"; \
+		EXPECTED_VERSION="$$expected_version" $(UV) run --isolated --no-project --with "$$art" python -c "$$smoke_code"; \
 	done
