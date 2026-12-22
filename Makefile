@@ -3,19 +3,20 @@ SHELL := /bin/sh
 
 UV ?= uv
 
-.PHONY: help lint typecheck check test build
+.PHONY: help lint typecheck check test build hooks-install
 
 help:
 	@printf '%s\n' \
 		'Usage: make <target>' \
 		'' \
 		'Targets:' \
-		'  help       Show this help.' \
-		'  lint       Run ruff, deptry, vulture, file_limits, actionlint, and shellcheck.' \
-		'  typecheck  Run strict ty type checks.' \
-		'  check      Run all static analysis checks (lint + typecheck).' \
-		'  test       Run pytest suite.' \
-		'  build      Build wheel and sdist and run isolated import smoke checks.'
+		'  help           Show this help.' \
+		'  lint           Run ruff, deptry, vulture, file_limits, actionlint, shellcheck, and tombi.' \
+		'  typecheck      Run strict ty type checks.' \
+		'  check          Run all static analysis checks (lint + typecheck).' \
+		'  test           Run pytest suite.' \
+		'  build          Build wheel and sdist and run isolated import smoke checks.' \
+		'  hooks-install  Install local pre-commit hooks.'
 
 lint:
 	$(UV) run ruff check .
@@ -31,6 +32,7 @@ lint:
 			fi; \
 		done; \
 	fi
+	$(UV) run tombi lint --offline --error-on-warnings
 
 typecheck:
 	$(UV) run ty check
@@ -50,3 +52,6 @@ build:
 		test -f "$$art"; \
 		EXPECTED_VERSION="$$expected_version" $(UV) run --isolated --no-project --with "$$art" python -c "$$smoke_code"; \
 	done
+
+hooks-install:
+	$(UV) run pre-commit install
