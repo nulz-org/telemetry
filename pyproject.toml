@@ -29,6 +29,7 @@ classifiers = [
 Homepage = "https://github.com/nulz-org/telemetry"
 Repository = "https://github.com/nulz-org/telemetry"
 Issues = "https://github.com/nulz-org/telemetry/issues"
+Changelog = "https://github.com/nulz-org/telemetry/blob/master/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
