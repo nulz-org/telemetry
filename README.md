@@ -24,6 +24,6 @@ make test
 make build
 ```
 
-## Support
+## Donate
 
-`nulz-telemetry` is developed and maintained independently. If it helps your project, you can support ongoing development at [nulz.org/support](https://nulz.org/support/?from=telemetry).
+`nulz-telemetry` is developed and maintained independently. If it helps your project, you can support ongoing development at [nulz.org/donate](https://nulz.org/donate/?from=telemetry).
