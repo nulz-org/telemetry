@@ -23,3 +23,7 @@ make check
 make test
 make build
 ```
+
+## Support
+
+`nulz-telemetry` is developed and maintained independently. If it helps your project, you can support ongoing development at [nulz.org/support](https://nulz.org/support/?from=telemetry).
